@@ -41,11 +41,15 @@ OculusSonarNode::OculusSonarNode()
   RCLCPP_INFO(this->get_logger(), "Initializing the node ...");
 
   // Publishers
-  this->ping_publisher_ = this->create_publisher<oculus_interfaces::msg::Ping>("ping", 10);
-  this->oculus_ping_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusPing2>("oculus_ping", 10);
-  this->status_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusStatus>("status", 10);
-  this->temperature_publisher_ = this->create_publisher<sensor_msgs::msg::Temperature>("temperature", 1);
-  this->pressure_publisher_ = this->create_publisher<sensor_msgs::msg::FluidPressure>("pressure", 1);
+  const auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+  //const auto qos = rclcpp::SensorDataQoS().keep_last(1);
+
+  // Publishers
+  this->ping_publisher_ = this->create_publisher<oculus_interfaces::msg::Ping>("ping", qos);
+  this->oculus_ping_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusPing2>("oculus_ping", qos);
+  this->status_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusStatus>("status", qos);
+  this->temperature_publisher_ = this->create_publisher<sensor_msgs::msg::Temperature>("temperature", qos);
+  this->pressure_publisher_ = this->create_publisher<sensor_msgs::msg::FluidPressure>("pressure", qos);
 
   // Connection to the sonar
   this->sonar_driver_ = std::make_shared<SonarDriver>(this->io_service_.io_service());

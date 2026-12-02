@@ -16,16 +16,18 @@ SonarSaver::SonarSaver()
     this->create_output_dir_(output_path_, dataset_name_);
 
     //RCLCPP_INFO(this->get_logger(), "Sonar Saver Parameters:");
+    
+    const auto qos = rclcpp::SensorDataQoS().keep_last(1);
 
     // Set Up Subscribers
     ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::Ping>(
-        "ping", 1, std::bind(&SonarSaver::ping_callback_, this, std::placeholders::_1));
+        "ping", qos, std::bind(&SonarSaver::ping_callback_, this, std::placeholders::_1));
     
     cartesian_image_subscriber_ = this->create_subscription<sensor_msgs::msg::Image>(
-        "fan_image", 1, std::bind(&SonarSaver::cartesian_image_callback_, this, std::placeholders::_1));
+        "fan_image", qos, std::bind(&SonarSaver::cartesian_image_callback_, this, std::placeholders::_1));
 
     polar_image_subscriber_ = this->create_subscription<sensor_msgs::msg::Image>(
-        "rtheta_image", 1, std::bind(&SonarSaver::polar_image_callback_, this, std::placeholders::_1));
+        "rtheta_image", qos, std::bind(&SonarSaver::polar_image_callback_, this, std::placeholders::_1));
 
     // Set Up Parameter Callback
     callback_handle_ = this->add_on_set_parameters_callback(

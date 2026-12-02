@@ -30,10 +30,14 @@ SonarViewer::SonarViewer()
 
     if (this->apply_tvg_ && !this->remove_agc_)
       RCLCPP_INFO(this->get_logger(), "Warning, if the AGC is not removed the application of the TVG is not necessary");
+    
+    // Publishers/Subscribers QoS
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+    //const auto qos = rclcpp::SensorDataQoS().keep_last(1);
 
     // Initialize ROS subscribers and Publihsers
     this->ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::Ping>(
-        "ping", 10, std::bind(&SonarViewer::pingCallback_, this, std::placeholders::_1));
+        "ping", qos, std::bind(&SonarViewer::pingCallback_, this, std::placeholders::_1));
     // Possible Multithread Implementation of the ping processing
     // this->ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::Ping>(
     //     "ping", 10,
@@ -47,9 +51,9 @@ SonarViewer::SonarViewer()
 
     // processing_thread_ = std::thread(&SonarViewer::processing_loop, this);
 
-    this->rtheta_publisher_ = this->create_publisher<sensor_msgs::msg::Image>("rtheta_image", 1);
-    this->xy_publisher_ = this->create_publisher<sensor_msgs::msg::Image>("fan_image", 1);
-    this->rtheta_compressed_publisher_ = this->create_publisher<sensor_msgs::msg::CompressedImage>("compressed_rtheta_image", 1);
+    this->rtheta_publisher_ = this->create_publisher<sensor_msgs::msg::Image>("rtheta_image", qos);
+    this->xy_publisher_ = this->create_publisher<sensor_msgs::msg::Image>("fan_image", qos);
+    this->rtheta_compressed_publisher_ = this->create_publisher<sensor_msgs::msg::CompressedImage>("compressed_rtheta_image", qos);
 
     this->callback_handle_ = this->add_on_set_parameters_callback(
         std::bind(&SonarViewer::parametersCallback_, this, std::placeholders::_1));
