@@ -17,7 +17,9 @@ SonarSaver::SonarSaver()
 
     //RCLCPP_INFO(this->get_logger(), "Sonar Saver Parameters:");
     
-    const auto qos = rclcpp::SensorDataQoS().keep_last(1);
+    // Publishers
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+    //const auto qos = rclcpp::SensorDataQoS().keep_last(1);
 
     // Set Up Subscribers
     ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::Ping>(

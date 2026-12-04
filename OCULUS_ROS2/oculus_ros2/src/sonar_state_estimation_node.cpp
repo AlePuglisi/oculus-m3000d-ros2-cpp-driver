@@ -18,12 +18,16 @@ SonarStateEstimation::SonarStateEstimation()
     RCLCPP_INFO(this->get_logger(), "salinity: %f", this->salinity_);
     RCLCPP_INFO(this->get_logger(), "use_accurate_density: %s", this->use_accurate_density_ ? "true" : "false");
 
+    // Publishers
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+    //const auto qos = rclcpp::SensorDataQoS().keep_last(1);
+
     // -- ROS pub/sub --
     this->oculus_ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::OculusPing2>(
-        "oculus_ping", 1, std::bind(&SonarStateEstimation::oculusPingCallback_, this, std::placeholders::_1));
+        "oculus_ping", qos, std::bind(&SonarStateEstimation::oculusPingCallback_, this, std::placeholders::_1));
     
     this->oculus_pose_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusPoseEstimation>(
-        "sonar_pose_depth_ahrs", 1);
+        "sonar_pose_depth_ahrs", qos);
 
     this->callback_handle_ = this->add_on_set_parameters_callback(
         std::bind(&SonarStateEstimation::parametersCallback, this, std::placeholders::_1));

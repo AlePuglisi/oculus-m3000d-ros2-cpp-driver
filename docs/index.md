@@ -50,8 +50,8 @@ A Dockerfile with instructions to build the image and run it from any machine is
 
 ## Repository Structure
 
-This repository contains all the code necessary to build and use the Blueprint Subsea Oculus M3000d
-sonar driver. It also includes the original proprietary SDK (the one used in the official Blueprint
+The driver repository contains all the code necessary to use the Blueprint Subsea Oculus M3000d
+sonar in ROS2. It also includes the original proprietary SDK (the one used in the official Blueprint
 ViewPoint V2) as reference code. Note that the SDK code is **not** used during the build process.
 
 ```text

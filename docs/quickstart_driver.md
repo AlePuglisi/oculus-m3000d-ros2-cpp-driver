@@ -43,7 +43,7 @@ If the driver runs without any topic or namespace remapping (as in the command a
 
 - `/status`: high-level status information about the sensor state, device ID, IP and other information, remapped to other topics for easy access.
 - `/ping`: encodes the overall ping return in a readable way, including processed sound received, timestamp, etc.
-- `/oculus_ping`: encodes the overall ping return.
+- `\oculus_ping`: encode the overall ping return, including the fire configuration and additional data. It is heavier than the ping..
 - `/temperature`: internal electronics temperature. Used to enter protection mode when the temperature is too high.
 - `/pressure`: pressure to which the sensor is subjected. Used to retrieve depth for sound speed computation.
 

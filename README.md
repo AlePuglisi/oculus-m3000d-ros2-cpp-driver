@@ -301,7 +301,7 @@ Setting up the driver and the processing node in advance is not crucial, since d
         If the driver run without any topic or namespace remapping (as the command above), it will expose: <br/><br/>
         \status : high-level status information about sensor state, device id, ip, and other information remapped in other topics for easy access. <br/>
         \ping : encode the overall ping return in a readable way, including processed sound received, timestamp, etc. <br/>
-        \oculus_ping : encode the overall ping return. <br/>
+        \oculus_ping : encode the overall ping return, including the fire configuration and additional data. It is heavier than the ping. <br/>
         \temperature : Internal electronics temperature. Used to enter in protection mode when temperature is too high.<br/>
         \pressure : depth pressure to which the sensor is subjected. USed to retrieve depth for sound speed computation.<br/><br/>
         Additionally, the reconfiguration ROS2 node parameters are exposed to change the sonar configuration (frequency mode, gain, etc)<br/>

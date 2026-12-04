@@ -29,7 +29,9 @@ SonarPointCloud::SonarPointCloud()
     this->world_sonar_rotation_ << 1, 0, 0, 0, 1, 0, 0, 0, 1; 
     this->world_sonar_translation_ << 0, 0, 0; 
 
-    const auto qos = rclcpp::SensorDataQoS().keep_last(1);
+    // Publishers
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+    //const auto qos = rclcpp::SensorDataQoS().keep_last(1);
 
     ping_subscriber_ = this->create_subscription<oculus_interfaces::msg::Ping>(
         "ping", qos, std::bind(&SonarPointCloud::ping_callback_, this, std::placeholders::_1));
