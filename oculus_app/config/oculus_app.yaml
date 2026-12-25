@@ -1,0 +1,56 @@
+# Configuration of oculus_gui and oculus_cv_viewer: one "key: value" per line.
+
+# --- Sonar (same names and values as the ROS2 driver)
+frequency_mode: 2                 # 1: 1.2 MHz, wide aperture. 2: 3.0 MHz, narrow aperture
+range: 5                          # [m] 0.3 to 30 at 1.2 MHz, 0.3 to 5 at 3.0 MHz (M3000d)
+gain_percent: 50                  # [%] 0.1 to 100
+gamma_correction: 127             # 1 to 255 (255 = gamma 1.0, 127 = 0.5)
+ping_rate: 0                      # Maximum: 0: 10 Hz, 1: 15 Hz, 2: 40 Hz, 3: 5 Hz, 4: 2 Hz
+network_speed: 10                 # [Mbit/s] cap on the sonar output, limits the ping rate; 0 or 255: no cap
+nbeams: 1                         # 0: 256 beams, 1: 512 beams
+bit_depth: 16                     # 8 or 16 bits per sample; 8 halves the size of a ping
+gain_assist: false                # Only at 1.2 MHz
+use_salinity: true                # true: sound speed computed by the sonar from the salinity
+salinity: 0                       # [ppt] 0: fresh water, about 35: sea
+sound_speed: 1500                 # [m/s] 1400 to 1600, used when use_salinity is false
+
+# --- Behaviour
+run: true                         # Ping as soon as the sonar is connected; false: start in standby
+standby_on_exit: true             # Stop the pings when the application closes
+temperature_warn: 35              # [deg C] warning above this temperature
+temperature_stop: 40              # [deg C] standby above this temperature
+
+# --- Display (no effect on the sonar nor on the raw data)
+grid: true                        # Range arcs with their distance, and bearing lines
+info: true                        # Measured ping rate and bandwidth, range... in the corner
+polar_view: false                 # true: bearing/range image instead of the fan
+mirror: false                     # Swap left and right (sonar mounted upside down)
+range_down: false                 # Sonar at the top of the picture
+palette: Amber                    # Amber, Gray, Ice, Viridis, Inferno, Turbo
+auto_level: true                  # Adapt the brightness to the image
+brightness: 1                     # 0.1 to 10
+gamma: 1                          # 0.2 to 3; below 1, weak echoes become brighter
+width: 1200                       # [pixels] size of the picture at the start
+height: 900                       # [pixels]
+
+# --- Files
+output_folder: "~/oculus_recordings" # Pictures, videos and raw data
+video_fps: 25                     # Frame rate of the videos, 1 to 60
+save_raw_image: true              # Save the raw data next to each picture
+
+# --- Processing steps (see the Processing tab)
+step.average.enabled: false
+step.average.pings: 4
+step.clahe.clip: 2
+step.clahe.enabled: false
+step.custom.amount: 1
+step.custom.enabled: false
+step.custom.outline: 100
+step.median.enabled: false
+step.median.size: 3
+step.smooth.enabled: false
+step.smooth.sigma: 1
+step.sonar_gain.enabled: true
+step.tvg.absorption: 0.4
+step.tvg.enabled: true
+step.tvg.max_range: 2.5

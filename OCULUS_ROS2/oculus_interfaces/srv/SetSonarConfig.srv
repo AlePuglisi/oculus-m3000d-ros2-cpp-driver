@@ -1,6 +1,0 @@
-# Apply a sonar configuration. Declared, but no node of oculus_ros2 serves it (the sonar node
-# uses ROS parameters).
-
-oculus_interfaces/SonarConfig sonar_config  # Configuration to apply
----
-bool done                                   # True when the configuration was applied
