@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Fast DDS profile (default ROS 2 Jazzy middleware) for large images between nodes of ONE computer.
+  The default shared-memory segment is about 0.5 MB: larger best-effort messages, such as fan_image at
+  long range, are mostly lost without any error. Set it for every node, before starting them:
+    export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix - -share oculus_ros2)/cfg/fastdds_large_images.xml
+  (written "- -share" because XML comments cannot hold a double dash: type it without the space).
+  Each ROS process then reserves 32 MB in /dev/shm.
+-->
+<profiles xmlns="http://www.eprosima.com">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_large</transport_id>
+      <type>SHM</type>
+      <segment_size>33554432</segment_size>
+      <maxMessageSize>16777216</maxMessageSize>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="large_images" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>shm_large</transport_id>
+        <transport_id>udp</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

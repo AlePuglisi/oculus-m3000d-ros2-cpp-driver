@@ -16,9 +16,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file AsyncService.cpp
+ *  \brief Implementation of oculus::AsyncService.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #include <oculus_driver/AsyncService.h>
 
-#include <boost/bind.hpp>
+#include <exception>
+#include <iostream>
 
 namespace oculus {
 
@@ -50,7 +63,24 @@ void AsyncService::start()
     if(service_->stopped())
         service_->reset();
 
-    thread_ = std::thread(boost::bind(&boost::asio::io_service::run, service_));
+    // run() is restarted after a handler throws: an exception escaping a std::thread would call
+    // std::terminate and kill the node. It is logged; stop() still ends the loop normally.
+    thread_ = std::thread([service = service_]() {
+        for(;;) {
+            try {
+                service->run();
+                return;
+            }
+            catch(const std::exception& e) {
+                std::cerr << "oculus::AsyncService : handler threw: " << e.what()
+                          << " (io service continues)" << std::endl;
+            }
+            catch(...) {
+                std::cerr << "oculus::AsyncService : handler threw an unknown exception"
+                          << " (io service continues)" << std::endl;
+            }
+        }
+    });
     if(!thread_.joinable())
         throw std::runtime_error("Failed to start AsyncService");
 

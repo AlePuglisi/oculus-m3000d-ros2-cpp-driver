@@ -1,3 +1,17 @@
+/**
+ *  \file helpers.h
+ *  \brief Ping data helpers: gain compensation, bearings, example fan image, PGM export.
+ *
+ *  Header-only; not used by the ROS 2 driver (only by the library tests).
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #ifndef _DEF_OCULUS_DRIVER_HELPERS_H_
 #define _DEF_OCULUS_DRIVER_HELPERS_H_
 
@@ -10,6 +24,14 @@
 
 namespace oculus {
 
+/**
+ *  \brief Write an 8-bit image as a binary PGM file.
+ *  \param[in] filename Output file.
+ *  \param[in] width Image width [px].
+ *  \param[in] height Image height [px].
+ *  \param[in] data Row-major pixels (width * height bytes).
+ *  \throws std::runtime_error if the file cannot be opened.
+ */
 inline void write_pgm(const std::string& filename,
                       unsigned int width, unsigned int height,
                       const uint8_t* data)
@@ -28,6 +50,14 @@ inline void write_pgm(const std::string& filename,
     f.close();
 }
 
+/**
+ *  \brief Write a float image as a PGM file, scaled from its min..max to 0..255.
+ *  \param[in] filename Output file.
+ *  \param[in] width Image width [px].
+ *  \param[in] height Image height [px].
+ *  \param[in] data Row-major pixels (width * height values).
+ *  \throws std::runtime_error if the file cannot be opened.
+ */
 inline void write_pgm(const std::string& filename,
                       unsigned int width, unsigned int height,
                       const float* data)
@@ -50,72 +80,88 @@ inline void write_pgm(const std::string& filename,
 
 
 /**
- * Getting some information about ping data in a more readable way.
+ *  \brief The ping data contains a gain per range row (flags bit 2).
+ *  \param[in] msg Fire configuration.
+ *  \return True if gains are sent.
  */
 inline bool has_gains(const OculusSimpleFireMessage& msg)
 {
     return msg.flags & 0x4;
 }
+/** \brief Same as has_gains(const OculusSimpleFireMessage&) on the echoed configuration. \param[in] msg Ping result. \return True if gains are sent. */
 inline bool has_gains(const OculusSimplePingResult& msg)
 {
     return has_gains(msg.fireMessage);
 }
 
+/**
+ *  \brief The samples are 16-bit (flags bit 1).
+ *  \param[in] msg Fire configuration.
+ *  \return True for 16-bit samples.
+ */
 inline bool has_16bits_data(const OculusSimpleFireMessage& msg)
 {
     return msg.flags & 0x2;
 }
+/** \brief Same as has_16bits_data(const OculusSimpleFireMessage&) on the echoed configuration. \param[in] msg Ping result. \return True for 16-bit samples. */
 inline bool has_16bits_data(const OculusSimplePingResult& msg)
 {
     return has_16bits_data(msg.fireMessage);
 }
+/** \brief Range of a fire configuration. \param[in] msg Fire configuration. \return Range [m]. */
 inline double get_range(const OculusSimpleFireMessage& msg)
 {
     return msg.range;
 }
+/** \brief Range of a ping result. \param[in] msg Ping result. \return Range [m]. */
 inline double get_range(const OculusSimplePingResult& msg)
 {
     return get_range(msg.fireMessage);
 }
 
+/** \brief Version 2 of has_gains(). \param[in] msg Fire configuration. \return True if gains are sent. */
 inline bool has_gains(const OculusSimpleFireMessage2& msg)
 {
     return msg.flags & 0x4;
 }
+/** \brief Version 2 of has_gains(). \param[in] msg Ping result. \return True if gains are sent. */
 inline bool has_gains(const OculusSimplePingResult2& msg)
 {
     return has_gains(msg.fireMessage);
 }
 
+/** \brief Version 2 of has_16bits_data(). \param[in] msg Fire configuration. \return True for 16-bit samples. */
 inline bool has_16bits_data(const OculusSimpleFireMessage2& msg)
 {
     return msg.flags & 0x2;
 }
+/** \brief Version 2 of has_16bits_data(). \param[in] msg Ping result. \return True for 16-bit samples. */
 inline bool has_16bits_data(const OculusSimplePingResult2& msg)
 {
     return has_16bits_data(msg.fireMessage);
 }
+/** \brief Version 2 of get_range(). \param[in] msg Fire configuration. \return Range [m]. */
 inline double get_range(const OculusSimpleFireMessage2& msg)
 {
     return msg.range;
 }
+/** \brief Version 2 of get_range(). \param[in] msg Ping result. \return Range [m]. */
 inline double get_range(const OculusSimplePingResult2& msg)
 {
     return get_range(msg.fireMessage);
 }
 
 /**
- * This converts an OculusSimplePingResult to an array representing the data
- * after gain compensation (if those are present in the data).
+ *  \brief Copy the ping image into an array, divided by the square root of the gains if present.
  *
- * The dst data must have been previously reserved and must have at least
- * metadata.nBeams * metadata.nRanges elements.
- *
- * Data is encoded in row major format, a row being the set of bearing results
- * at a given range.
- *
- * OculusPingResultType is either a OculusSimplePingResult or an
- * OculusSimplePingResult2.
+ *  \param[out] dst Destination, at least nBeams * nRanges elements (reserved by the caller).
+ *  \param[in] metadata Ping result header.
+ *  \param[in] pingData Whole message bytes.
+ *  \tparam T Element type of \p dst.
+ *  \tparam OculusPingResultType OculusSimplePingResult or OculusSimplePingResult2.
+ *  \warning With gains, the output index is <tt>nBeams * beam + range</tt>, not the row-major
+ *           <tt>nBeams * range + beam</tt> used without gains and by image_from_ping_data(); it
+ *           also writes past nBeams * nRanges elements when nBeams > nRanges.
  */
 template <typename T, class OculusPingResultType>
 inline void ping_data_to_array(T* dst,
@@ -163,6 +209,12 @@ inline void ping_data_to_array(T* dst,
         }
     }
 }
+/**
+ *  \brief Gain-compensated ping image of a message (version 1 or 2).
+ *  \param[in] pingData Whole message bytes.
+ *  \return nBeams * nRanges values (see ping_data_to_array()).
+ *  \throws std::runtime_error if the message is not a ping result.
+ */
 inline std::vector<float> get_ping_acoustic_data(const std::vector<uint8_t>& pingData)
 {
     auto header = *reinterpret_cast<const OculusMessageHeader*>(pingData.data());
@@ -184,7 +236,12 @@ inline std::vector<float> get_ping_acoustic_data(const std::vector<uint8_t>& pin
 }
 
 /**
- * Returns a ping bearing information in radians
+ *  \brief Beam bearings of a ping, in radians.
+ *  \param[out] dst Destination, at least nBeams elements.
+ *  \param[in] metadata Ping result header.
+ *  \param[in] pingData Whole message bytes.
+ *  \tparam T Element type of \p dst.
+ *  \tparam OculusPingResultType OculusSimplePingResult or OculusSimplePingResult2.
  */
 template <typename T, class OculusPingResultType>
 inline void get_ping_bearings(T* dst,
@@ -197,6 +254,12 @@ inline void get_ping_bearings(T* dst,
         dst[i] = (0.01 * M_PI / 180.0) * bearingData[i];
     }
 }
+/**
+ *  \brief Beam bearings of a message (version 1 or 2), in radians.
+ *  \param[in] pingData Whole message bytes.
+ *  \return nBeams bearings [rad].
+ *  \throws std::runtime_error if the message is not a ping result.
+ */
 inline std::vector<float> get_ping_bearings(const std::vector<uint8_t>& pingData)
 {
     auto header = *reinterpret_cast<const OculusMessageHeader*>(pingData.data());
@@ -218,14 +281,17 @@ inline std::vector<float> get_ping_bearings(const std::vector<uint8_t>& pingData
 }
 
 /**
- * Creates a cartesian image from the ping data.
- * 
- * This function is intended to be an example on how to interpret the data from
- * an OculusSimplePingResult. It is purposefully inefficient on maximize
- * readability. User are expected to implement their own version of this
- * function adapted to their own use case.
+ *  \brief Cartesian (fan) image from the ping data, by nearest neighbour.
  *
- * This function return the image size as a std::pair(width,height).
+ *  Example of how to interpret the data of a ping result, purposefully inefficient to stay
+ *  readable. The image origin (sonar) is at the bottom center, x forward (up), y to the right.
+ *
+ *  \param[in] metadata Ping result header.
+ *  \param[in] msgData Whole message bytes.
+ *  \param[out] imageData Image pixels, row-major (resized here).
+ *  \param[in] imageWidth Image width [px]; the height follows from the aperture.
+ *  \tparam OculusPingResultType OculusSimplePingResult or OculusSimplePingResult2.
+ *  \return Image size as (width, height).
  */
 template <class OculusPingResultType>
 inline std::pair<unsigned int, unsigned int> image_from_ping_data(

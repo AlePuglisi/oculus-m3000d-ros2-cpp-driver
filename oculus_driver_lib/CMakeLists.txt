@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(oculus_driver VERSION 1.2.1)
 
+# Optimized build unless asked otherwise (a plain `colcon build` has no build type: -O0)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(BUILD_TESTS "Build unit tests" OFF)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/DefaultBuildType.cmake)
 

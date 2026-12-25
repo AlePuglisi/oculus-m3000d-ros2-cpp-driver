@@ -4,8 +4,23 @@ More detailed hardware and software information to use, modify or improve the M3
 
 ## About the M3000d hardware
 
-This section provides some useful details on the Oculus M3000d hardware. Some of these details can be
-relevant for sensor fusion algorithms or to better understand the available data and processing steps.
+Main specifications, from the vendor
+[user manual](./assets/Oculus_Blueprint_subsea_User_Manual.pdf):
+
+| | Low frequency (`frequency_mode` 1) | High frequency (`frequency_mode` 2) |
+|---|---|---|
+| Frequency | 1.2 MHz | 3.0 MHz |
+| Maximum range | 30 m | 5 m |
+| Range resolution | 2.5 mm | 2 mm |
+| Horizontal aperture | 130° | 40° |
+| Vertical aperture | 20° | 20° |
+| Angular resolution | 0.6° | 0.4° |
+| Beam separation | 0.25° | 0.10° |
+
+Both modes have a minimum range of 0.1 m, up to 512 beams and up to 40 Hz of update rate. The operating temperature is
+-5 to +35 °C.
+
+Use the low frequency for navigation and obstacle detection, the high frequency to inspect close objects.
 
 ## Integrated proprioceptive sensors (attitude, heading and pressure)
 
@@ -32,11 +47,10 @@ AHRS axis configuration.
 
 :::{important}
 The raw data of the IMU used by the AHRS are not exposed by the SDK.
-Roll, pitch and heading are stored in the Oculus ping message. From some preliminary tests these data
+Roll, pitch and heading are published in degrees on `/sonar/oculus_ping`. From some preliminary tests these data
 are not reliable, and calibration is not possible.
 :::
 
-With respect to the pressure information, additional tests are required to estimate its quantitative
-performance. The **pressure** data is also stored in the Oculus ping message, in **Pa**. After calibrating
-the sensor for the static bias and filtering the noise, it should provide accurate pressure measurements
-for sonar depth.
+The **pressure** is in the same messages, in **bar** (vendor definition), and is also published on `/sonar/pressure`.
+Its accuracy has not been measured yet. After removing the static bias and filtering the noise, it should provide
+a good measurement of the sonar depth.

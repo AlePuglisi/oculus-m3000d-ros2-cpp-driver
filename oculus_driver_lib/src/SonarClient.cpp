@@ -16,6 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file SonarClient.cpp
+ *  \brief Implementation of oculus::SonarClient.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #include <oculus_driver/SonarClient.h>
 
 namespace oculus {
@@ -61,7 +73,7 @@ size_t SonarClient::send(const boost::asio::streambuf& buffer) const
     return socket_->send(buffer.data());
 }
 
-/**
+/*
  * Connection Watchdog.
  *
  * This is an asynchronous loop independent from the connection status (it is
@@ -100,6 +112,14 @@ void SonarClient::checker_callback(const boost::system::error_code& err)
         this->reset_connection();
         return;
     }
+
+    if(connectionState_ == Lost) {
+        // Only the UDP status broadcasts were interrupted: the TCP connection is still alive.
+        // Without this the state stayed Lost while the pings kept coming, and send() refused every
+        // command (standby on overheating included) until the node was restarted.
+        std::cout << "Connection recovered." << std::endl;
+        connectionState_ = Connected;
+    }
 }
 
 void SonarClient::check_reception(const boost::system::error_code& err)
@@ -123,23 +143,18 @@ void SonarClient::reset_connection()
 
 void SonarClient::close_connection()
 {
-    if(socket_) {
-        std::unique_lock<std::mutex> lock(socketMutex_);
-        std::cout << "Closing connection" << std::endl;
-        try {
-            boost::system::error_code err;
-            socket_->shutdown(boost::asio::ip::tcp::socket::shutdown_both, err);
-            if(err) {
-                std::cerr << "Error closing socket : '" << err << "'\n";
-                return;
-            }
-            socket_->close();
-        }
-        catch(const std::exception& e) {
-            std::cerr << "Error closing connection : " << e.what() << std::endl;
-        }
-        socket_ = nullptr;
+    std::unique_lock<std::mutex> lock(socketMutex_);
+    if(!socket_) return;
+    std::cout << "Closing connection" << std::endl;
+    // Always close and release the socket. shutdown() fails with ENOTCONN after the peer reset
+    // the connection, which is the normal case here: it must not keep the dead socket alive.
+    boost::system::error_code err;
+    socket_->shutdown(boost::asio::ip::tcp::socket::shutdown_both, err);
+    socket_->close(err);
+    if(err) {
+        std::cerr << "oculus::SonarClient : error closing socket : " << err.message() << std::endl;
     }
+    socket_ = nullptr;   // pending handlers complete with operation_aborted
 }
 
 void SonarClient::on_first_status(const OculusStatusMsg& msg)
@@ -162,10 +177,17 @@ void SonarClient::on_first_status(const OculusStatusMsg& msg)
 
 void SonarClient::connect_callback(const boost::system::error_code& err)
 {
+    if(err == boost::asio::error::operation_aborted) {
+        return; // socket closed on purpose (reset or shutdown): nothing to do
+    }
     if(err) {
-        std::ostringstream oss;
-        oss << "oculus::SonarClient : connection failure. ( " << remote_ << ")";
-        throw std::runtime_error(oss.str());
+        // Never throw here: this runs in the io_service thread and an exception would abort the
+        // whole node. Go back to waiting for a status broadcast (about 1 Hz), which retries the
+        // connection with a natural back-off.
+        std::cerr << "oculus::SonarClient : connection failure (" << remote_ << "): "
+                  << err.message() << ". Retrying on the next status message." << std::endl;
+        this->reset_connection();
+        return;
     }
     std::cout << "Connection successful (" << remote_ << ")" << std::endl << std::flush;
     
@@ -213,7 +235,16 @@ void SonarClient::header_received_callback(const boost::system::error_code err,
     // is implemented, but it seems to be the only message sent by the Oculus.
     // (TODO : check this last statement. Checked : wrong. Other message types
     // seem to be sent but are not documented by Oculus).
-    this->check_reception(err);
+    if(err) {
+        // EOF, connection reset, ... : re-arming the read would fail again immediately (tight loop
+        // and log flood). Reconnect instead. operation_aborted = socket closed on purpose.
+        if(err != boost::asio::error::operation_aborted && connectionState_ == Connected) {
+            std::cerr << "oculus::SonarClient : reception error (" << err.message()
+                      << "), reconnecting." << std::endl;
+            this->reset_connection();
+        }
+        return;
+    }
     if(receivedByteCount != sizeof(message_->header_) || !this->is_valid(message_->header_)) {
         // Either we got data in the middle of a ping or did not get enougth
         // bytes (end of message). Continue listening to get a valid header.
@@ -234,6 +265,14 @@ void SonarClient::header_received_callback(const boost::system::error_code err,
 void SonarClient::data_received_callback(const boost::system::error_code err,
                                          std::size_t receivedByteCount)
 {
+    if(err) {
+        if(err != boost::asio::error::operation_aborted && connectionState_ == Connected) {
+            std::cerr << "oculus::SonarClient : reception error (" << err.message()
+                      << "), reconnecting." << std::endl;
+            this->reset_connection();
+        }
+        return;
+    }
     if(receivedByteCount != message_->header_.payloadSize) {
         // We did not get enough bytes. Reinitiating reception.
         std::cout << "Data reception error" << std::endl << std::flush;

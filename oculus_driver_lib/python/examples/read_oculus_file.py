@@ -1,4 +1,22 @@
 #! /usr/bin/python3
+"""@file read_oculus_file.py
+@brief Example: print the metadata of the first ping of a .oculus file and plot it.
+
+    python3 read_oculus_file.py <file.oculus>
+
+Shows the bearings (actual and linear), the per-range gains, and the raw and gain-compensated
+ping images.
+
+@author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+        https://github.com/ENSTABretagneRobotics/oculus_driver); kept in the Barreleye payload by
+        Alessandro Puglisi (2026)
+
+@copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+           (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+"""
+
+# Script body hidden from Doxygen, which would list every module-level name as a variable.
+## @cond
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -73,5 +91,4 @@ ax[1].set_xlabel('Bearing index')
 ax[1].set_title('Ping data rescaled with gains')
 
 plt.show()
-
-
+## @endcond

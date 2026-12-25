@@ -1,0 +1,11 @@
+# The build context of docker/Dockerfile is the repository root: send only the sources.
+# Host build folders must stay out: their CMakeCache.txt holds host paths and breaks the image build.
+.git
+.vscode
+**/build
+**/install
+**/log
+**/__pycache__
+docs
+reference_oculus_sdk
+docker/data

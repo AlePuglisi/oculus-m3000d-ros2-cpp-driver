@@ -1,5 +1,4 @@
-version: '3.8'
-
+# See README.md in this folder. Usual entry point: ./run_linux.sh
 services:
   oculus_sonar:
     build:
@@ -7,41 +6,29 @@ services:
       dockerfile: docker/Dockerfile
     image: oculus_ros2:jazzy
     container_name: oculus_sonar_driver
-    
-    # Network configuration for sonar ethernet connection
+
+    # The sonar announces itself with UDP broadcasts (port 52102): they only reach the container on
+    # the host network. No privileged mode is needed.
     network_mode: host
-    
-    # Privileged mode for network access
-    privileged: true
-    
-    # Environment variables for display (X11)
+    # Shared memory of the host, used by DDS (also with ROS 2 nodes running on the host) and by Qt
+    ipc: host
+
     environment:
-      - DISPLAY=${DISPLAY}
+      - DISPLAY=${DISPLAY:-:0}
       - QT_X11_NO_MITSHM=1
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=all
-    
-    # Volume mounts
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+
     volumes:
-      # X11 socket for GUI
+      # X11 socket for RViz and rqt
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      # Shared memory for RViz
-      - /dev/shm:/dev/shm
-      # Optional: mount your workspace for development
-      - ./config:/ros2_ws/config:ro
-      # Optional: save data/logs
-      - ./logs:/ros2_ws/logs
-      
-    # Devices (if needed)
-    devices:
-      - /dev/dri:/dev/dri  # GPU access for visualization
-    
-    # Keep container running
+      # Configuration files of the host: edit them and restart the launch, no image rebuild
+      - ../OCULUS_ROS2/oculus_ros2/cfg:/ros2_ws/install/oculus_ros2/share/oculus_ros2/cfg:ro
+      # Bags and images, kept on the host
+      - ./data:/data
+
+    # An idle shell keeps the container alive for "docker compose exec"
     stdin_open: true
     tty: true
-    
-    # Command to run (can be overridden)
     command: bash
-    
-    # Restart policy
-    restart: unless-stopped
+    # Never restarted by itself: the sonar must not start pinging unattended, out of the water
+    restart: "no"

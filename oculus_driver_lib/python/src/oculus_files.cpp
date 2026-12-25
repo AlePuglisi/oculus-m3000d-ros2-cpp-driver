@@ -1,3 +1,15 @@
+/**
+ *  \file oculus_files.cpp
+ *  \brief Python submodule \c _oculus_python.files: .oculus file reader.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #include <pybind11/pybind11.h>
 namespace py = pybind11;
 
@@ -7,15 +19,18 @@ namespace py = pybind11;
 #include "oculus_message.h"
 
 
+/** \brief .oculus file reader exposed to Python as \c OculusFileReader. */
 struct OculusFileReader
 {
-    oculus::FileReader           file_;
-    oculus::blueprint::LogItem   msgHeader_;
-    std::vector<uint8_t>         data_;
+    oculus::FileReader           file_;       ///< C++ reader.
+    oculus::blueprint::LogItem   msgHeader_;  ///< Not used.
+    std::vector<uint8_t>         data_;       ///< Not used.
 
+    /** \brief Open a file. \param[in] path .oculus file. \throws std::runtime_error if it is not valid. */
     OculusFileReader(const std::string& path) : file_(path) {}
 
-    const oculus::blueprint::LogHeader file_header() const { return file_.file_header(); }
+    const oculus::blueprint::LogHeader file_header() const { return file_.file_header(); }  ///< \return File header.
+    /** \brief Next message (shared buffer, see FileReader::read_next_message()). \return OculusMessage or None at the end. */
     py::object read_next_message() const {
         auto msg = file_.read_next_message();
         if(msg)
@@ -24,6 +39,7 @@ struct OculusFileReader
             return py::none();
     }
 
+    /** \brief Next ping. \return PingMessage or None at the end. */
     py::object read_next_ping() const {
         auto msg = file_.read_next_ping();
         if(msg) {
@@ -33,11 +49,16 @@ struct OculusFileReader
             return py::none();
     }
 
+    /** \brief Go back to the first item. */
     void rewind() {
         file_.rewind();
     }
 };
 
+/**
+ *  \brief Create the \c files submodule (FileHeader, ItemHeader, RecordTypes, OculusFileReader).
+ *  \param[in,out] parentModule The \c _oculus_python module.
+ */
 void init_oculus_python_files(py::module& parentModule)
 {
     py::module m_ = parentModule.def_submodule("files", "Submodule to read .oculus files.");

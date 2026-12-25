@@ -30,6 +30,22 @@
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+"""@file oculus_to_rosbag.py
+@brief Converts a .oculus recording (Oculus ViewPoint file) into a ROS 2 bag of Ping messages.
+
+    python3 oculus_to_rosbag.py <file.oculus> <destination_dir> [--secondsoffset S] [--topicname T]
+
+Each ping becomes an oculus_interfaces/Ping on `--topicname` (default `/sonar/oculus`), stamped
+with its file time plus `--secondsoffset`. The bag (sqlite3) is written to
+`<destination_dir>/<file name without .oculus>`. `--startingtime` and `--endingtime` are parsed but
+not used.
+
+@author ENSTA Bretagne Robotics (original Oculus ROS 2 driver, https://github.com/godardma/oculus_ros2);
+        kept in the Barreleye payload by Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License, Copyright (c) 2022, ENSTA-Bretagne (full notice above).
+"""
+
 from rclpy.time import Time
 from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
 import rosbag2_py
@@ -45,18 +61,15 @@ from oculus_python.files import OculusFileReader
 
 
 class RosBagCreator:
-    """
-    RosBagCreator allow to create rosbags.
-    """
+    """@brief Small wrapper around rosbag2_py.SequentialWriter (sqlite3 storage)."""
 
     def __init__(self, output_pass="bag_test"):
-        """
-        Create a write for rosbag writing.
+        """@brief Open a new bag for writing.
 
-        Args:
-            output_pass (str, optional): Name of the output rosbag. Defaults to 'bag_test'.
+        @param output_pass Path of the output bag (default `bag_test`).
         """
 
+        ## Bag writer.
         self.writer = rosbag2_py.SequentialWriter()
 
         storage_options = rosbag2_py._storage.StorageOptions(
@@ -66,13 +79,11 @@ class RosBagCreator:
         self.writer.open(storage_options, converter_options)
 
     def new_topic(self, name, type, serialization_format="cdr"):
-        """
-        Initialize a new topic.
+        """@brief Declare a topic in the bag.
 
-        Args:
-            name (str): Name of the topic
-            type (str): Ros type of the topic
-            serialization_format (str, optional): _description_. Defaults to 'cdr'.
+        @param name Topic name.
+        @param type ROS message type, e.g. `oculus_interfaces/msg/Ping`.
+        @param serialization_format Serialization format (default `cdr`).
         """
         topic_info = rosbag2_py._storage.TopicMetadata(
             name=name, type=type, serialization_format=serialization_format
@@ -80,17 +91,10 @@ class RosBagCreator:
         self.writer.create_topic(topic_info)
 
     def custom_clock(self, nanoseconds=None):
-        """
-        Return a ros time (rclpy.time.Time) with a custom time.
-        Clock().now() or custom_clock(nanoseconds=None) return a ros
-        time (rclpy.time.Time) with the current time while running the
-        script.
+        """@brief Build an rclpy Time from a time in nanoseconds, or the current time.
 
-        Args:
-            nanoseconds (number, optional): Set your custom time in nanoseconds. Defaults to None (current time while rening the code).
-
-        Returns:
-            rclpy.time.Time: rclpy.time.Time with custom time set to nanoseconds
+        @param nanoseconds Time [ns]; None gives Clock().now().
+        @return rclpy.time.Time at `nanoseconds`.
         """
         if nanoseconds == None:
             return Clock().now()
@@ -102,13 +106,11 @@ class RosBagCreator:
         return Time(nanoseconds=nanoseconds, clock_type=Clock().clock_type)
 
     def publish(self, topic_name, msg, nanoseconds=None):
-        """
-        Write to the rosbag a new published entry.
+        """@brief Write one message to the bag.
 
-        Args:
-            topic_name (str): Name of the topic to publish
-            ping_msg (Any ros message): Ros message to publish
-            time_stamp (number, optional): Time stamp of the message. Defaults to None (current time while rening the code).
+        @param topic_name Topic name (declared with new_topic()).
+        @param msg ROS message to write.
+        @param nanoseconds Bag time of the message [ns]; None uses the current time.
         """
         self.writer.write(
             topic_name,
@@ -118,7 +120,10 @@ class RosBagCreator:
 
 
 class Oculus_parser(RosBagCreator):
+    """@brief Parses the command line, opens the bag and converts the .oculus file."""
+
     def __init__(self):
+        """@brief Parse the command line, open the output bag and declare the Ping topic."""
         parser = argparse.ArgumentParser(
             prog="oculus_to_bag", description=".oculus file parser to rosbag."
         )
@@ -156,7 +161,9 @@ class Oculus_parser(RosBagCreator):
             default="/sonar/oculus",
             help="Set the topic name for oculus message. Default to '/sonar/oculus'",
         )
+        ## Parsed command line.
         self.args = parser.parse_args()
+        ## Output bag path.
         self.output_pass = (
             self.args.destination + "/" + self.args.filename.split("/")[-1][:-7]
         )
@@ -169,6 +176,11 @@ class Oculus_parser(RosBagCreator):
         self.new_topic(name=self.args.topicname, type="oculus_interfaces/msg/Ping")
 
     def create_ros_oculus_msg(self, ping_msg):
+        """@brief Convert a ping read from the file into an oculus_interfaces/Ping message.
+
+        @param ping_msg Ping from OculusFileReader.
+        @return The Ping message, stamped with the file time plus `--secondsoffset`.
+        """
         ros_msg = Ping()
 
         seconds = ping_msg.timestamp_micros() * 1e-6 + self.args.secondsoffset
@@ -177,7 +189,7 @@ class Oculus_parser(RosBagCreator):
 
         ros_msg.header.frame_id = "sonar"
 
-        ros_msg.range = ping_msg.range_resolution()
+        ros_msg.range = ping_msg.range()
         ros_msg.gain_percent = ping_msg.gain_percent()
         ros_msg.frequency = ping_msg.frequency()
         ros_msg.speed_of_sound_used = ping_msg.speed_of_sound_used()
@@ -200,6 +212,7 @@ class Oculus_parser(RosBagCreator):
         return ros_msg
 
     def parse(self):
+        """@brief Read every ping of the file and write it to the bag."""
 
         print(
             "[oculus_to_bag] Parsing {} to {}. This may take few seconds.".format(
@@ -207,6 +220,7 @@ class Oculus_parser(RosBagCreator):
             )
         )
 
+        ## Reader of the .oculus file.
         self.file = OculusFileReader(self.args.filename)
         # this can be called several time to iterate through the pings
         ping_msg = self.file.read_next_ping()
@@ -247,5 +261,6 @@ class Oculus_parser(RosBagCreator):
 
 
 if __name__ == "__main__":
+    ## Converter instance.
     parseur = Oculus_parser()
     parseur.parse()

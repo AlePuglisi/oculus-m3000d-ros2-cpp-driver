@@ -1,4 +1,16 @@
+/**
+ *  \file sonar_point_cloud_node.cpp
+ *  \brief Implementation of SonarPointCloud and the \c sonar_point_cloud_node executable.
+ *
+ *  \author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+ *          https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+ *
+ *  \copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+ */
+
 #include <oculus_ros2/sonar_point_cloud_node.hpp>
+
+#include <cmath>
 
 SonarPointCloud::SonarPointCloud()
     : Node("sonar_point_cloud")
@@ -105,13 +117,25 @@ void SonarPointCloud::cartesian_image_callback_(const sensor_msgs::msg::Image & 
     const int width  = image_cartesian_msg.width;
     const int height = image_cartesian_msg.height;
   
-    this->y_offset_ = - (width / 2)  / this->pixels_per_meter_; 
-    this->x_offset_ = height / this->pixels_per_meter_; 
+    // Real scale of this image. The viewer lowers its pixels_per_meter when the image would exceed
+    // max_fan_size_px (long ranges): the fan height always covers the range of the ping, so use it
+    // whenever it disagrees with the parameter (2 px of tolerance for the viewer's rounding).
+    double pixels_per_meter = this->pixels_per_meter_;
+    if (has_ping_data_ && last_ping_msg_.range > 0.0 &&
+        std::abs(last_ping_msg_.range * pixels_per_meter - height) > 2.0) {
+        pixels_per_meter = height / last_ping_msg_.range;
+        RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+            "Fan image at %.1f px/m instead of pixels_per_meter = %.1f: using the image scale",
+            pixels_per_meter, this->pixels_per_meter_);
+    }
+
+    this->y_offset_ = - (width / 2)  / pixels_per_meter; 
+    this->x_offset_ = height / pixels_per_meter; 
 
     float flip_v = 1.0; 
     if (this->flipped_fan_v_){
         flip_v = -1.0; 
-        this->x_offset_ += - height / this->pixels_per_meter_;
+        this->x_offset_ += - height / pixels_per_meter;
     }
 
     // Determine if image is 8-bit or 16-bit
@@ -167,8 +191,8 @@ void SonarPointCloud::cartesian_image_callback_(const sensor_msgs::msg::Image & 
                 //   y_metric = (height - 1 - y_pixel) / pixels_per_meter + y_min
                 // ============================================================
 
-                float x_m = (-row * flip_v ) / this->pixels_per_meter_ + this->x_offset_;
-                float y_m = col / this->pixels_per_meter_ + this->y_offset_;
+                float x_m = (-row * flip_v ) / pixels_per_meter + this->x_offset_;
+                float y_m = col / pixels_per_meter + this->y_offset_;
                 float z_m = 0.0f; // XY plane for now
 
                 Eigen::Vector3d point(x_m, y_m, z_m); 
@@ -209,8 +233,8 @@ void SonarPointCloud::cartesian_image_callback_(const sensor_msgs::msg::Image & 
                 }
                 
                 // Convert pixel to metric coordinates (same formula as above)
-                float x_m = -row / this->pixels_per_meter_ + this->x_offset_;
-                float y_m = col / this->pixels_per_meter_ + this->y_offset_;
+                float x_m = (-row * flip_v ) / pixels_per_meter + this->x_offset_;
+                float y_m = col / pixels_per_meter + this->y_offset_;
                 float z_m = 0.0f;
                 
 
@@ -269,6 +293,12 @@ void SonarPointCloud::updateWorldSonarTransform_()
 }
 
 
+/**
+ *  \brief Entry point: spin the node until shutdown.
+ *  \param[in] argc Argument count (ROS arguments included).
+ *  \param[in] argv Argument vector.
+ *  \return 0.
+ */
 int main(int argc, char * argv[])
 {
     rclcpp::init(argc, argv);

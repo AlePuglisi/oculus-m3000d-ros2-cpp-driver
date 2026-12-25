@@ -1,4 +1,22 @@
 #! /usr/bin/python3
+"""@file oculus_to_video.py
+@brief Converts a .oculus recording into an H.264 video of fan images (needs ffmpeg).
+
+    oculus_to_video.py <file.oculus> [-o video.mp4]
+
+The frame rate is estimated from the first ten pings. The output defaults to the input name with
+the .mp4 extension. `-f`/`--overwrite` is parsed but not used.
+
+@author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+        https://github.com/ENSTABretagneRobotics/oculus_driver); kept in the Barreleye payload by
+        Alessandro Puglisi (2026)
+
+@copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+           (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+"""
+
+# Script body hidden from Doxygen, which would list every module-level name as a variable.
+## @cond
 
 import os
 import numpy as np
@@ -58,7 +76,4 @@ while msg is not None:
     encoder.add_ping(msg)
     msg = f.read_next_ping()
 encoder.finish()
-
-
-
-
+## @endcond

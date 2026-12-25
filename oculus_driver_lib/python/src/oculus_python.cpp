@@ -1,3 +1,19 @@
+/**
+ *  \file oculus_python.cpp
+ *  \brief pybind11 module \c _oculus_python: Python bindings of the protocol structures and of the sonar driver.
+ *
+ *  Exposes the protocol structures, \c OculusSonar (OculusPythonHandle: driver, callbacks and
+ *  recorder), the messages (oculus_message.cpp) and the \c files submodule (oculus_files.cpp).
+ *  Used from Python through the \c oculus_python package.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #include <pybind11/pybind11.h>
 namespace py = pybind11;
 
@@ -10,6 +26,11 @@ namespace py = pybind11;
 #include "oculus_message.h"
 #include "oculus_files.h"
 
+/**
+ *  \brief Call a Python message callback from the driver thread, holding the GIL.
+ *  \param[in] callback Python callable.
+ *  \param[in] msg Message.
+ */
 inline void message_callback_wrapper(py::object callback, const oculus::Message::ConstPtr& msg)
 {
     PyGILState_STATE gstate;
@@ -20,6 +41,11 @@ inline void message_callback_wrapper(py::object callback, const oculus::Message:
     PyGILState_Release(gstate);
 }
 
+/**
+ *  \brief Call a Python ping callback from the driver thread, holding the GIL.
+ *  \param[in] callback Python callable.
+ *  \param[in] msg Ping.
+ */
 inline void ping_callback_wrapper(py::object callback, 
                                   const oculus::PingMessage::ConstPtr& msg)
 {
@@ -31,6 +57,11 @@ inline void ping_callback_wrapper(py::object callback,
     PyGILState_Release(gstate);
 }
 
+/**
+ *  \brief Call a Python status callback from the driver thread, holding the GIL.
+ *  \param[in] callback Python callable.
+ *  \param[in] status Status message.
+ */
 inline void status_callback_wrapper(py::object callback, 
                                     const OculusStatusMsg& status)
 {
@@ -42,6 +73,12 @@ inline void status_callback_wrapper(py::object callback,
     PyGILState_Release(gstate);
 }
 
+/**
+ *  \brief Call a Python configuration callback from the driver thread, holding the GIL.
+ *  \param[in] callback Python callable, called with (previous, new).
+ *  \param[in] lastConfig Previous configuration.
+ *  \param[in] newConfig New configuration.
+ */
 inline void config_callback_wrapper(py::object callback, 
                                     const OculusSimpleFireMessage& lastConfig,
                                     const OculusSimpleFireMessage& newConfig)
@@ -54,52 +91,76 @@ inline void config_callback_wrapper(py::object callback,
     PyGILState_Release(gstate);
 }
 
+/**
+ *  \brief Sonar handle exposed to Python as \c OculusSonar: I/O thread, driver and recorder.
+ */
 struct OculusPythonHandle
 {
-    oculus::AsyncService service_;
-    oculus::SonarDriver  sonar_;
-    oculus::Recorder     recorder_;
-    int recorderCallbackId_;
+    oculus::AsyncService service_;   ///< Thread running the network I/O.
+    oculus::SonarDriver  sonar_;     ///< Sonar driver.
+    oculus::Recorder     recorder_;  ///< .oculus file recorder.
+    int recorderCallbackId_;         ///< Id of the recorder message callback (-1 before recording).
 
+    /** \brief Create the driver (not started). */
     OculusPythonHandle() :
         sonar_(service_.io_service()),
         recorderCallbackId_(-1)
     {}
-    ~OculusPythonHandle() { this->stop(); }
+    ~OculusPythonHandle() { this->stop(); }  ///< Stop the I/O thread.
 
-    void start() { service_.start(); }
-    void stop()  { service_.stop();  }
+    void start() { service_.start(); }  ///< Start the I/O thread (connects to the sonar).
+    void stop()  { service_.stop();  }  ///< Stop the I/O thread.
 
+    /**
+     *  \brief Send a fire configuration (SonarDriver::send_ping_config()).
+     *  \param[in] obj OculusSimpleFireMessage.
+     *  \return True if sent.
+     */
     bool send_config(py::object obj) {
         return sonar_.send_ping_config(*obj.cast<const OculusSimpleFireMessage*>());
     }
 
+    /** \brief Last known configuration (SonarDriver::last_ping_config()). \return OculusSimpleFireMessage. */
     py::object current_config() const {
         return py::cast(sonar_.last_ping_config());
     }
 
+    /**
+     *  \brief Send a configuration and wait for its confirmation (SonarDriver::request_ping_config()).
+     *  \param[in] obj OculusSimpleFireMessage.
+     *  \return Configuration reported by the sonar (header msgId 0 if not confirmed).
+     */
     py::object request_config(py::object obj) {
         return py::cast(sonar_.request_ping_config(*obj.cast<const OculusSimpleFireMessage*>()));
     }
 
+    /** \brief Add a Python callback called on every message. \param[in] obj Callable(OculusMessage). */
     void add_message_callback(py::object obj) {
         sonar_.add_message_callback(std::bind(message_callback_wrapper, obj,
                                               std::placeholders::_1));
     }
+    /** \brief Add a Python callback called on every ping. \param[in] obj Callable(PingMessage). */
     void add_ping_callback(py::object obj) {
         sonar_.add_ping_callback(std::bind(ping_callback_wrapper, obj,
                                            std::placeholders::_1));
     }
+    /** \brief Add a Python callback called on every status. \param[in] obj Callable(OculusStatusMsg). */
     void add_status_callback(py::object obj) {
         sonar_.add_status_callback(std::bind(status_callback_wrapper, obj,
                                              std::placeholders::_1));
     }
+    /** \brief Add a Python callback called on configuration changes. \param[in] obj Callable(previous, new). */
     void add_config_callback(py::object obj) {
         sonar_.add_config_callback(std::bind(config_callback_wrapper, obj,
                                              std::placeholders::_1,
                                              std::placeholders::_2));
     }
 
+    /**
+     *  \brief Start recording every message to a .oculus file (no-op if already recording).
+     *  \param[in] filename Output file.
+     *  \param[in] overwrite Passed to Recorder::open() (not used there).
+     */
     void recorder_start(const std::string& filename, bool overwrite) {
         if(recorder_.is_open()) {
             return;
@@ -109,20 +170,28 @@ struct OculusPythonHandle
             std::bind(&OculusPythonHandle::recorder_callback, this,
                       std::placeholders::_1));
     }
+    /**
+     *  \brief Close the file and remove the recorder callback.
+     *  \note A callback id of 0 (the first message callback) is never removed; it then writes
+     *        nothing because the file is closed.
+     */
     void recorder_stop() {
         recorder_.close();
         if(recorderCallbackId_ > 0) {
             sonar_.remove_message_callback(recorderCallbackId_);
         }
     }
+    /** \brief Write one message to the file. \param[in] msg Message. */
     void recorder_callback(const oculus::Message::ConstPtr& msg) const {
         recorder_.write(msg);
     }
+    /** \brief Recorder state. \return True if a file is open. */
     bool is_recording() const {
         return recorder_.is_open();
     }
 };
 
+/** \brief Module definition: binds the protocol structures, \c OculusSonar, the messages and the \c files submodule. */
 PYBIND11_MODULE(_oculus_python, m_)
 {
     py::class_<OculusMessageHeader>(m_, "OculusMessageHeader")

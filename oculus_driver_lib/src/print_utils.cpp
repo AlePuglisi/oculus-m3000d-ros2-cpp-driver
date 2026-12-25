@@ -16,6 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file print_utils.cpp
+ *  \brief Implementation of the text conversions declared in print_utils.h.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #include <oculus_driver/print_utils.h>
 
 namespace oculus {

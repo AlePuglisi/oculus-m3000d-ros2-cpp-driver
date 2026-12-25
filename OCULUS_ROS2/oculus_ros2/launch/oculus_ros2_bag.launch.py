@@ -1,3 +1,21 @@
+"""@file oculus_ros2_bag.launch.py
+@brief Replay a sonar bag in a loop with the viewer, the point cloud and RViz.
+
+    ros2 launch oculus_ros2 oculus_ros2_bag.launch.py bag_path:=/abs/path/to/bag
+
+Plays `bag_path` with `ros2 bag play --loop` and starts the driver, the viewer, `sonar_point_cloud`
+(images remapped to `.../now` topics so they do not clash with the recorded ones), identity static
+TFs map -> sonar and map -> world, robot_state_publisher and RViz (cfg/oculus_bag.rviz). The
+state estimation, optical flow, saver and joint state GUI nodes are defined but not started.
+
+@note The live driver is started too: it retries its connection while no sonar is present.
+
+@author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+        https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+"""
+
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -7,6 +25,10 @@ from launch.substitutions import Command, LaunchConfiguration
 from launch.actions import ExecuteProcess, DeclareLaunchArgument
 
 def generate_launch_description():
+    """@brief Build the launch description.
+
+    @return Bag playback in a loop with the sonar processing nodes and RViz (LaunchDescription).
+    """
 
     bag_path_arg = DeclareLaunchArgument(
         'bag_path',

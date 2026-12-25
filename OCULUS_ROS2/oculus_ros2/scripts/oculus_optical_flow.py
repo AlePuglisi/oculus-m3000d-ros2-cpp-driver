@@ -1,4 +1,19 @@
 #!/usr/bin/env python3
+"""@file oculus_optical_flow.py
+@brief ROS 2 node `oculus_optical_flow`: dense optical flow between consecutive fan images.
+
+Subscribes to `fan_image`, downscales each image by 0.3, computes the Farneback dense optical flow
+from the previous image and publishes the image with the flow drawn as arrows (one per 20 px,
+motions above 0.5 px) on `fan_image/optical_flow` (bgr8).
+
+Experimental, not used by the payload (its node is commented out in oculus_ros2_bag.launch.py). The
+subscription uses depth 10 with the default reliable QoS.
+
+@author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+        https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+"""
 import rclpy
 from rclpy.node import Node
 
@@ -12,12 +27,17 @@ import cv2
 from cv_bridge import CvBridge
 
 class OpticalFlowSonar(Node):
+    """@brief Node that draws the optical flow of the sonar fan image."""
+
     def __init__(self):
+        """@brief Create the publisher, the subscription and the flow settings."""
         super().__init__('oculus_optical_flow')
 
+        ## Publisher of `fan_image/optical_flow`.
         self.sonar_flow_img_publisher = self.create_publisher(Image, 'fan_image/optical_flow', 10)
         
         # Subscriptions
+        ## Subscription to `fan_image`.
         self.cartesian_img_sb = self.create_subscription(
             Image,
             'fan_image',
@@ -25,11 +45,15 @@ class OpticalFlowSonar(Node):
             10
         )
 
+        ## ROS image to OpenCV converter.
         self._cv_bridge = CvBridge()
 
+        ## Downscale factor applied to each image.
         self.scale_factor = 0.3
+        ## Spacing of the drawn flow arrows [px].
         self.step = 20
 
+        ## Previous downscaled image (None before the first one).
         self.old_gray = None
 
         self.get_logger().info('Oculus Optical Flow Node Initialized')
@@ -37,6 +61,10 @@ class OpticalFlowSonar(Node):
 
 
     def cartesian_image_callback(self, sonar_fan_img_msg:Image):
+        """@brief Compute the flow from the previous image and publish its drawing.
+
+        @param sonar_fan_img_msg Fan image (converted to mono8).
+        """
 
         cartesian_img_msg = Image()
 
@@ -109,10 +137,15 @@ class OpticalFlowSonar(Node):
         self.sonar_flow_img_publisher.publish(cartesian_img_msg)
 
     def destroy_node(self):
+        """@brief Destroy the node."""
         super().destroy_node()
 
 
 def main(args=None):
+    """@brief Entry point: spin the node until Ctrl-C.
+
+    @param args ROS command line arguments (None: sys.argv).
+    """
     rclpy.init(args=args)
     node = OpticalFlowSonar()
     

@@ -1,3 +1,18 @@
+/**
+ *  \file rtac_helpers.h
+ *  \brief Conversion of a ping into an rtac framework SonarPing2D.
+ *
+ *  Provided for convenience with the rtac framework; not used by this driver and not compiled
+ *  here (it would not compile as is: \c data is redeclared in oculus_to_rtac()).
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #ifndef _DEF_OCULUS_DRIVER_RTAC_HELPERS_H_
 #define _DEF_OCULUS_DRIVER_RTAC_HELPERS_H_
 
@@ -13,6 +28,14 @@
 
 namespace rtac { namespace types {
 
+/**
+ *  \brief Fill an rtac SonarPing2D from a ping (bearings in radians, gain-compensated data).
+ *  \param[out] dst Destination ping.
+ *  \param[in] metadata Ping result header.
+ *  \param[in] data Whole message bytes.
+ *  \tparam T Sample type.
+ *  \tparam VectorT Vector template of the rtac ping.
+ */
 template <typename T, template<typename> class VectorT>
 inline void oculus_to_rtac(SonarPing2D<T,VectorT>& dst, 
                            const OculusSimplePingResult& metadata,

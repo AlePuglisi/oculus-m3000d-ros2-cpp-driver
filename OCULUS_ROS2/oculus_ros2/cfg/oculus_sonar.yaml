@@ -2,16 +2,26 @@
   ros__parameters:
     frame_id: "sonar" # Frame of reference for the ping messages. Default value is "sonar".
 
+    # header.stamp of the pings (read-only, restart to change):
+    #   host_receive: host time when the ping header arrives (default; includes beamforming,
+    #                 queueing and network delay with tens of ms of jitter).
+    #   sonar_clock:  sonar ping start time (OculusPing2.ping_start_time) mapped to host time with
+    #                 the minimum offset over the last stamp_window pings (removes the jitter).
+    # Note the mode used in the dataset metadata.
+    stamp_source: "host_receive"
+    stamp_window: 100
+    time_offset_s: 0.0 # added to header.stamp (measured constant latency compensation)
+
     temperature_warn: 35. # Sonar temperature at which a warning is raised. Default value is 30.0.
     temperature_stop: 40. # Sonar temperature at which the sonar goes to standby mode. Default value is 35.0.
 
-    run: True # If run is False, stanby mode is forced. Default value is False.
+    run: True # If run is False, stanby mode is forced. Default value is True.
 
     frequency_mode: 2 # Sonar beam frequency mode. Default value is 2.
     # 1: Low frequency (1.2MHz, wide aperture).
     # 2: High frequency (3.0MHz, narrow aperture).
 
-    ping_rate: 0 # Frequency of ping fires. Default value is 2.
+    ping_rate: 0 # Maximum frequency of ping fires. Default value is 0.
     # 0: 10Hz max ping rate.
     # 1: 15Hz max ping rate.
     # 2: 40Hz max ping rate.
@@ -19,20 +29,41 @@
     # 4: 2Hz max ping rate.
     # 5: Standby mode (no ping fire).
 
+    # Maximum sonar output in Mbit/s (Oculus networkSpeed), sent at connection and on every change.
+    # The sonar throttles its own data, not the Ethernet link. 0 or 255 = link speed (no cap).
+    # A ping takes about size / network_speed to arrive (264 kB at 10 Mbit/s: ~0.21 s): a low value
+    # lowers the ping rate and delays each ping's publication (the host_receive stamp is taken when
+    # its header arrives). Check it on the Pi with `bbw --sonar` (SON-05).
+    network_speed: 10
+
     nbeams: 1 # Number of ping beams. Default value is 1.
     #  0: Oculus outputs 256 beams.
     #  1: Oculus outputs 512 beams.
 
-    gain_assist: False # Enable gain assist. Default value is True.
+    # Bits per image sample, 8 or 16 (fire message flags bit 1). Default 16. Live.
+    #  16: full dynamic range of the echoes (in the 2026 bags the samples span 9 to 12 bits above
+    #      the noise floor, with a third to a half of them below 256).
+    #   8: half the ping size (2048 + lines x (beams + 4) bytes), so twice the ping rate under the
+    #      same network_speed cap; the sonar squeezes the echoes into 256 levels, so weak returns
+    #      lose detail and strong ones may clip. Fine for display; prefer 16 for the dataset when
+    #      the cap allows it. Compare both with: ping_size_sweep -p bit_depths:="[8, 16]".
+    bit_depth: 16
 
-    range: 5.0 # Sonar range (in meters), min=0.3, max=40.0.  Default value is 20.0.
+    gain_assist: False # Enable gain assist (frequency_mode 1 only, unreliable). Default value is False.
+
+    range: 5.0 # Sonar range (in meters), min=0.3, max=30.0. Default value is 5.0.
+    # Vendor maximum for the M3000d: 30 m at 1.2 MHz, 5 m at 3.0 MHz.
 
     # These parameters are for scaling data (investigate)
-    gamma_correction: 127 # Gamma correction, min=0, max=255.  Default value is 153 (60%).
-    gain_percent: 50.0 # Gain percentage (%), min=0.1, max=100.0.  Default value is 50.0.
+    gamma_correction: 127 # Gamma correction, min=1, max=255 (255 = gamma 1.0, 127 = 0.5).  Default value is 153 (60%).
+    # Gain applied in the sonar (%), min=0.1, max=100.0. Default value is 50.0. Same scale in both modes: at 3 MHz the
+    # sonar applies 40 + 0.6 x this value, which the pings record (50 -> 70).
+    gain_percent: 50.0
 
     sound_speed: 0.0 # Sound speed (in m/s, set to 0 for it to be calculated using salinity), min=1400.0, max=1600.0. Default value is 0.0.
     use_salinity: True # Use salinity to calculate sound_speed. Default value is True.
+    # SET PER DEPLOYMENT: 0 = fresh water. Sea water is about 35 ppt; a wrong value biases every
+    # range by 2-3 % (speed of sound). Record the value used in the dataset metadata.
     salinity: 0.0 # Salinity (in parts per thousand (ppt,ppm,g/kg), used to calculate sound speed if needed), min=0.0, max=100. Default value is 0.0.
 
-    switch_scientific_data_mode: False # Enable scientific mode. Default value is False.
+    switch_scientific_data_mode: False # Not implemented: True is rejected. Default value is False.

@@ -28,3 +28,7 @@
     flip_vertically: true
 
     pixels_per_meter: 100.0
+
+    # cap on the fan image width/height in pixels (0 = no cap); pixels_per_meter is reduced
+    # for long ranges (30 m at 100 px/m would be 6000 px per side)
+    max_fan_size_px: 2000

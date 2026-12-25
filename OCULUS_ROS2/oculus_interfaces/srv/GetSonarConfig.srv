@@ -1,3 +1,5 @@
+# Read the sonar configuration. Declared, but no node of oculus_ros2 serves it (the sonar node
+# uses ROS parameters).
 
 ---
-oculus_interfaces/SonarConfig sonar_config
+oculus_interfaces/SonarConfig sonar_config  # Current configuration

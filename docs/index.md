@@ -3,8 +3,8 @@
 ROS2 (Jazzy) driver for the Blueprint Subsea Oculus M3000d dual-frequency multibeam sonar.
 This driver should work with any sonar of the M series.
 
-A C++ (without ROS) sonar interface is under development in the
-[`cpp` branch of this repo](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/cpp).
+A C++ (without ROS) sonar interface is under development (not currently published).
+The low-level library [`oculus_driver_lib`](software_structure.md#low-level-driver-oculus_driver) can already be used without ROS.
 
 The purpose of this driver is to retrieve raw sonar data with custom code during sensor deployment,
 either in a ROS2 perception-control stack, or in a custom C++ architecture for the robotic system.
@@ -30,42 +30,47 @@ underlying low-level driver [Sonar Interface](https://github.com/ENSTABretagneRo
 
 The M1200d software has been updated for the M3000d using the up-to-date
 [Blueprint Subsea](https://www.blueprintsubsea.com/) proprietary
-[oculus_sdk](./../reference_oculus_sdk/)
+[oculus_sdk](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/reference_oculus_sdk)
 (kindly shared by the technical support team).
 
 Some useful PDF documents to develop the sonar software, use the sensor and interpret the data are
 collected in the
-[assets](./assets/) folder of the repository.
+[assets](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/docs/assets) folder of the repository.
 
 ## Requirements
 
-This ROS2 metapackage (with the low-level sonar driver) was developed, tested, and built using:
+Developed, built and tested with:
 
 * Ubuntu 24.04 LTS
 * ROS2 Jazzy
 * CMake 3.28.3
 
-A Dockerfile with instructions to build the image and run it from any machine is planned.
-(The current [docker](./../docker/) setup has not been tested.)
+On other systems, use the [Docker image](docker.md).
 
-## Repository Structure
+## Where to start
 
-The driver repository contains all the code necessary to use the Blueprint Subsea Oculus M3000d
-sonar in ROS2. It also includes the original proprietary SDK (the one used in the official Blueprint
-ViewPoint V2) as reference code. Note that the SDK code is **not** used during the build process.
+| I want to... | Page |
+|---|---|
+| install the driver on Ubuntu 24.04 | [Installation](installation.md) |
+| run it in a container | [Docker](docker.md) |
+| connect the sonar to the computer | [Sensor Set Up](quickstart_sensor.md) |
+| start the driver, record and replay data | [Using the Driver](quickstart_driver.md) |
+| know what a parameter does | [Configuration Reference](configuration.md) |
+| decode the messages | [Sonar Data](sonar_data.md) |
+| modify the code | [Software Structure](software_structure.md) |
+| solve a problem | [Troubleshooting and Known Issues](problems.md) |
+
+## Repository structure
 
 ```text
 oculus-m3000d-ros2-cpp-driver/
-├── docker/                  # Docker configuration files (work in progress...)
-├── assets/                  # Documentation images and files
-├── oculus_driver_lib/       # C++ driver library
-├── oculus_ros2/             # ROS2 packages
-│   ├── oculus_interfaces/   # Messages / services
-│   ├── oculus_ros2/         # Main driver package
-│   └── Data/                # Optional data directory
-├── reference_oculus_sdk/    # Reference SDK code
-├── LICENSE
-└── README.md
+├── oculus_driver_lib/       # Low-level C++ library (no ROS), built with plain CMake
+├── OCULUS_ROS2/
+│   ├── oculus_interfaces/   # ROS2 messages and services
+│   └── oculus_ros2/         # ROS2 nodes, launch files, configuration, URDF
+├── docker/                  # Docker image and launch scripts
+├── docs/                    # Sources of this documentation, vendor PDFs in docs/assets
+└── reference_oculus_sdk/    # Vendor SDK, reference only: never built
 ```
 
 ```{toctree}
@@ -73,10 +78,18 @@ oculus-m3000d-ros2-cpp-driver/
 :caption: Contents
 
 installation
+docker
 quickstart_sensor
 quickstart_driver
+configuration
 sonar_data
 m3000d_in_depth
 software_structure
 problems
+```
+
+```{toctree}
+:caption: Links
+
+GitHub Repo <https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver>
 ```

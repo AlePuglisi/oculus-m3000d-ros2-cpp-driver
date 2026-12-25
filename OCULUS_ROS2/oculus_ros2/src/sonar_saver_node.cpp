@@ -1,4 +1,17 @@
+/**
+ *  \file sonar_saver_node.cpp
+ *  \brief Implementation of SonarSaver and the \c sonar_saver_node executable.
+ *
+ *  \author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+ *          https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+ *
+ *  \copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+ */
+
 #include <oculus_ros2/sonar_saver_node.hpp>
+
+#include <cstdlib>
+#include <stdexcept>
 
 SonarSaver::SonarSaver()
     : Node("sonar_saver")
@@ -62,7 +75,16 @@ rcl_interfaces::msg::SetParametersResult SonarSaver::parametersCallback(
 
 void SonarSaver::create_output_dir_(std::string output_path, std::string dataset_name)
 {
-    this->output_dir_ = output_path + dataset_name + "/sonar/";
+    // Leading "~" = home directory, so that the configuration works on every machine
+    if (output_path == "~" || output_path.rfind("~/", 0) == 0) {
+        const char * home = std::getenv("HOME");
+        if (home == nullptr) {
+            throw std::runtime_error("output_path starts with ~ but HOME is not set");
+        }
+        output_path.replace(0, 1, home);
+    }
+    // operator/ adds the separator when output_path has no trailing slash
+    this->output_dir_ = (std::filesystem::path(output_path) / dataset_name / "sonar").string() + "/";
 
     if (std::filesystem::exists(output_dir_))
         std::filesystem::remove_all(output_dir_);
@@ -70,7 +92,7 @@ void SonarSaver::create_output_dir_(std::string output_path, std::string dataset
     std::filesystem::create_directories(output_dir_ + "polar/");
     std::filesystem::create_directories(output_dir_ + "cartesian/");
 
-    RCLCPP_INFO(this->get_logger(), "Created directory to store images");
+    RCLCPP_INFO(this->get_logger(), "Saving images in %s", output_dir_.c_str());
 
 }
 
@@ -116,10 +138,22 @@ void SonarSaver::polar_image_callback_(const sensor_msgs::msg::Image & image_pol
     }
 }
 
+/**
+ *  \brief Entry point: spin the node until shutdown.
+ *  \param[in] argc Argument count (ROS arguments included).
+ *  \param[in] argv Argument vector.
+ *  \return 0 on a normal shutdown, 1 on a fatal error.
+ */
 int main(int argc, char * argv[])
 {
     rclcpp::init(argc, argv);
-    rclcpp::spin(std::make_shared<SonarSaver>());
+    int rc = 0;
+    try {
+        rclcpp::spin(std::make_shared<SonarSaver>());
+    } catch (const std::exception & e) {   // e.g. output_path not writable
+        RCLCPP_FATAL(rclcpp::get_logger("sonar_saver"), "Sonar saver terminated: %s", e.what());
+        rc = 1;
+    }
     rclcpp::shutdown();
-    return 0;
+    return rc;
 }

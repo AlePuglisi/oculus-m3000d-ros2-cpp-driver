@@ -40,6 +40,20 @@
 # other computer software, distribute, and sublicense such enhancements or
 # derivative works thereof, in binary and source code form.
 
+"""@file
+@brief setuptools build of the oculus_python package and its `_oculus_python` CMake extension.
+
+    pip install .          # from oculus_driver_lib/python
+
+Builds the pybind11 module with CMake (`CMAKE_ARGS` and `CMAKE_GENERATOR` are honoured, `DEBUG=1`
+for a debug build) and installs scripts/oculus_to_video.py. Needs the oculus_driver library.
+
+@author Pybind Development Team (cmake_example, original author Dean Moldovan); adapted for
+        oculus_driver by Pierre Narvor (ENSTA Bretagne)
+
+@copyright BSD-style license, Copyright (c) 2016 The Pybind Development Team (full notice above).
+"""
+
 import os
 import re
 import subprocess
@@ -49,7 +63,7 @@ from pathlib import Path
 from setuptools import Extension, setup, find_packages
 from setuptools.command.build_ext import build_ext
 
-# Convert distutils Windows platform specifiers to CMake -A arguments
+## Convert distutils Windows platform specifiers to CMake -A arguments.
 PLAT_TO_CMAKE = {
     "win32": "Win32",
     "win-amd64": "x64",
@@ -62,13 +76,28 @@ PLAT_TO_CMAKE = {
 # The name must be the _single_ output extension from the CMake build.
 # If you need multiple extensions, see scikit-build.
 class CMakeExtension(Extension):
+    """@brief Extension built by CMake from a source directory."""
+
     def __init__(self, name: str, sourcedir: str = "") -> None:
+        """@brief Declare the extension.
+
+        @param name Name of the single extension module produced by the CMake build.
+        @param sourcedir Directory of the CMakeLists.txt (default: current directory).
+        """
         super().__init__(name, sources=[])
+        ## Absolute path of the CMake source directory.
         self.sourcedir = os.fspath(Path(sourcedir).resolve())
 
 
 class CMakeBuild(build_ext):
+    """@brief build_ext command that configures and builds a CMakeExtension."""
+
     def build_extension(self, ext: CMakeExtension) -> None:
+        """@brief Run CMake configure and build for one extension.
+
+        @param ext Extension to build; the module is written next to the package.
+        @return None.
+        """
         # Must be in this form due to bug in .resolve() only fixed in Python 3.10+
         ext_fullpath = Path.cwd() / self.get_ext_fullpath(ext.name)  # type: ignore[no-untyped-call]
         extdir = ext_fullpath.parent.resolve()
@@ -168,6 +197,8 @@ class CMakeBuild(build_ext):
 
 # The information here can also be placed in setup.cfg - better separation of
 # logic and declaration, and simpler if you include description/version in a file.
+# (Hidden from Doxygen, which reads the keyword arguments below as class variables.)
+## @cond
 setup(
     name="oculus_python",
     version="0.0.1",
@@ -183,3 +214,4 @@ setup(
     python_requires=">=3.7",
     scripts=['scripts/oculus_to_video.py']
 )
+## @endcond

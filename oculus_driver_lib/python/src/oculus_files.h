@@ -1,6 +1,19 @@
+/**
+ *  \file oculus_files.h
+ *  \brief Declaration of the \c files submodule initialisation.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #ifndef _DEF_OCULUS_PYTHON_OCULUS_FILES_H_
 #define _DEF_OCULUS_PYTHON_OCULUS_FILES_H_
 
+// Creates the files submodule (documented in oculus_files.cpp).
 void init_oculus_python_files(py::module& m);
 
 #endif //_DEF_OCULUS_PYTHON_OCULUS_FILES_H_

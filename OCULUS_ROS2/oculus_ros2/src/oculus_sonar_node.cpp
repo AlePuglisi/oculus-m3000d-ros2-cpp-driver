@@ -1,25 +1,46 @@
+/**
+ *  \file oculus_sonar_node.cpp
+ *  \brief Implementation of OculusSonarNode and the \c oculus_sonar_node executable.
+ *
+ *  \author ENSTA Bretagne Robotics (original Oculus M1200d ROS 2 driver,
+ *          https://github.com/godardma/oculus_ros2); adapted for the M3000d and the Barreleye
+ *          payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright BSD 3-Clause License, Copyright (c) 2022, ENSTA-Bretagne (see oculus_sonar_node.hpp).
+ */
+
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 #include <oculus_ros2/oculus_sonar_node.hpp>
 
+/// Short name of the oculus_driver_lib driver class.
 using SonarDriver = oculus::SonarDriver;
 
 thread_local bool OculusSonarNode::syncing_from_driver_ = false;
 
 namespace {
 
-// Period of the sonar -> ROS parameter synchronisation (runs on the executor thread).
+/// Period of the sonar -> ROS parameter synchronisation (runs on the executor thread).
 constexpr std::chrono::milliseconds SYNC_PERIOD{100};
 
-// Pings received within this window after a config answer may still carry the OLD settings
-// (they were already in flight). They are not used to update the sonar state.
+/// Pings received within this window [ns] after a config answer may still carry the OLD settings
+/// (they were already in flight). They are not used to update the sonar state.
 constexpr std::int64_t SETTLE_TIME_NS = 500LL * 1000 * 1000;
 
+/**
+ *  \brief Current steady-clock time.
+ *  \return Nanoseconds since the steady-clock epoch.
+ */
 std::int64_t steadyNowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Descriptor for parameters that are only read at startup (changing them at runtime is rejected by ROS).
+/**
+ *  \brief Descriptor for parameters that are only read at startup (changing them at runtime is
+ *         rejected by ROS).
+ *  \param[in] description Text shown by <tt>ros2 param describe</tt>.
+ *  \return The descriptor, with \c read_only set.
+ */
 rcl_interfaces::msg::ParameterDescriptor readOnlyDescriptor(const std::string& description) {
   rcl_interfaces::msg::ParameterDescriptor descriptor;
   descriptor.description = description;
@@ -50,6 +71,30 @@ OculusSonarNode::OculusSonarNode()
   this->status_publisher_ = this->create_publisher<oculus_interfaces::msg::OculusStatus>("status", qos);
   this->temperature_publisher_ = this->create_publisher<sensor_msgs::msg::Temperature>("temperature", qos);
   this->pressure_publisher_ = this->create_publisher<sensor_msgs::msg::FluidPressure>("pressure", qos);
+
+  // Ping header.stamp (SON-02).
+  //  host_receive (default): host time when the ping message header arrives (includes beamforming,
+  //                          queueing and network delay, with jitter).
+  //  sonar_clock: the sonar's ping start time mapped to host time through the minimum offset over
+  //               the last stamp_window pings (removes the jitter, see ping_stamper.hpp).
+  {
+    const std::string stamp_source = this->declare_parameter<std::string>("stamp_source", "host_receive",
+        readOnlyDescriptor("Source of the ping header.stamp: host_receive or sonar_clock."));
+    if (stamp_source == "sonar_clock") {
+      stamp_from_sonar_clock_ = true;
+    } else if (stamp_source != "host_receive") {
+      throw std::invalid_argument("stamp_source must be 'host_receive' or 'sonar_clock', got '" + stamp_source + "'");
+    }
+    const int64_t window = this->declare_parameter<int64_t>("stamp_window", 100,
+        readOnlyDescriptor("Pings in the sliding minimum of the sonar-to-host clock offset (sonar_clock mode)."));
+    if (window < 1) {
+      throw std::invalid_argument("stamp_window must be >= 1");
+    }
+    ping_stamper_ = oculus::PingStamper(static_cast<std::size_t>(window));
+    time_offset_s_ = this->declare_parameter<double>("time_offset_s", 0.0,
+        readOnlyDescriptor("Added to the ping header.stamp (measured latency compensation)."));
+    RCLCPP_INFO(this->get_logger(), "Ping stamp source: %s, time_offset_s: %.4f", stamp_source.c_str(), time_offset_s_);
+  }
 
   // Connection to the sonar
   this->sonar_driver_ = std::make_shared<SonarDriver>(this->io_service_.io_service());
@@ -87,8 +132,11 @@ OculusSonarNode::OculusSonarNode()
   this->currentConfig_.head.partNumber = 0;
   this->currentConfig_.masterMode = 2;
   this->currentConfig_.pingRate = pingRateNormal;           
-  this->currentConfig_.networkSpeed = 0xff;       // Max network speed in Mbs, 0x00 or 0xff = use link speed
+  // Max sonar output in Mbit/s (0x00 or 0xff = link speed). Placeholder: every request takes it
+  // from the network_speed parameter (sendParamToSonar).
+  this->currentConfig_.networkSpeed = params::NETWORK_SPEED.default_val;
   this->currentConfig_.gammaCorrection = 0;    // The gamma correction - 255 is equal to a gamma correction of 1.0 
+  // Range in metres, 16-bit, gains, simple ping. Bit 1 is replaced by bit_depth in every request.
   this->currentConfig_.flags = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3);
   this->currentConfig_.range = 5.0;             // Range demand (m, because flag bit 0 is set)
   this->currentConfig_.gainPercent = 50.0;      // The percentage gain 
@@ -124,7 +172,7 @@ OculusSonarNode::OculusSonarNode()
       param_desc.type = rclcpp::ParameterType::PARAMETER_INTEGER;
       param_desc.description = param.desc;
       rcl_interfaces::msg::IntegerRange range;
-      range.set__from_value(param.min).set__to_value(param.max).set__step(1);
+      range.set__from_value(param.min).set__to_value(param.max).set__step(param.step);
       param_desc.integer_range = {range};
       this->declare_parameter<int>(param.name, param.default_val, param_desc);
     }
@@ -167,7 +215,6 @@ OculusSonarNode::OculusSonarNode()
     }
   }
   
-
   // Callbacks 
   // From now on, parameters set by users go through setConfigCallback.
   this->param_cb_ = this->add_on_set_parameters_callback(std::bind(&OculusSonarNode::setConfigCallback, this,
@@ -202,8 +249,8 @@ void OculusSonarNode::enableRunMode() {
   this->sonar_driver_->resume();
 }
 
-/// Put the sonar in standby and record that we are no longer running.
-/// The ROS parameter "run" is updated later by syncRosParameters (executor thread).
+// Put the sonar in standby and record that we are no longer running.
+// The ROS parameter "run" is updated later by syncRosParameters (executor thread).
 void OculusSonarNode::disableRunMode() {
   this->sonar_driver_->standby();
   is_running_ = false;
@@ -216,11 +263,11 @@ void OculusSonarNode::checkOverheating(const double& new_temperature) {
 
 // Flags
 
-/// Force the flag bits this driver relies on. `master_mode` is the mode of the config being sent
-/// (not the previous one), so a frequency change is handled correctly.
+// Force the flag bits this driver relies on. `master_mode` is the mode of the config being sent
+// (not the previous one), so a frequency change is handled correctly.
 void OculusSonarNode::setMinimalFlags(uint8_t& flags, int master_mode) const {
+  // Bit 1 (8- or 16-bit samples) is not forced here: sendParamToSonar sets it from bit_depth.
   flags |= flagByte::RANGE_AS_METERS   // range is always in meters
-         | flagByte::SIXTEEN_BIT_IMG   // 16 bit images
          | flagByte::SEND_GAINS        // the sonar must send the gains
          | flagByte::SIMPLE_PING;      // use the simple ping message
 
@@ -231,9 +278,6 @@ void OculusSonarNode::setMinimalFlags(uint8_t& flags, int master_mode) const {
 
   // Bit 7 must be false: otherwise the connection breaks (Header reception error), answers become
   // very slow and the sonar has to be restarted.
-  // flags | 0x02 make wird change (depending of the configuration)
-  // flags |= 0x02;
-  // flags &= ~0x02;
   // flags | 0x20 must be ???
   // flags |= 0x20;
   // flags &= ~0x20;
@@ -316,23 +360,54 @@ void OculusSonarNode::publishPing(const oculus::PingMessage::ConstPtr& ping) {
   // 2. Refresh the sonar state from the ping. Skipped right after a config change: pings already
   //    in flight still carry the old values and would make the ROS parameter flip back.
   if (steadyNowNs() - last_config_answer_ns_.load() > SETTLE_TIME_NS) {
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    currentSonarParameters_.frequency_mode = ping->master_mode();
-    currentSonarParameters_.range = ping->range();
-    currentSonarParameters_.gain_percent = ping->gain_percent();
-    currentSonarParameters_.sound_speed = ping->speed_of_sound_used();
+    int confirmed_bits = 0;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      currentSonarParameters_.frequency_mode = ping->master_mode();
+      currentSonarParameters_.range = ping->range();
+      // The ping holds the gain the sonar applies (40 + 0.6 * requested at 3 MHz): mirror it
+      // on the request scale, as the library feedback does (SON-16).
+      currentSonarParameters_.gain_percent =
+          detail::requestScaleGain(ping->gain_percent(), ping->master_mode());
+      currentSonarParameters_.sound_speed = ping->speed_of_sound_used();
+      confirmed_bits = currentSonarParameters_.bit_depth;
+    }
+    // bit_depth is not mirrored from the pings (the parameter is the request, like nbeams): a
+    // sonar that sends another sample size than the one it confirmed is only reported.
+    const int ping_bits = 8 * static_cast<int>(ping->sample_size());
+    if (!config_request_pending_.load() && confirmed_bits != 0 && ping_bits != 0 &&
+        ping_bits != confirmed_bits) {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000,
+          "The sonar sends %d-bit samples although bit_depth is %d (%u beams, %u lines, %u bytes)",
+          ping_bits, confirmed_bits, static_cast<unsigned>(ping->bearing_count()),
+          static_cast<unsigned>(ping->range_count()), static_cast<unsigned>(ping->data().size()));
+    }
   }
   // The ROS parameters are updated by syncRosParameters (executor thread).
 
-  // 3. Publish.
+  // 3. Stamp: host arrival time, or the sonar clock mapped to host time (stamp_source).
+  rclcpp::Time stamp = oculus::toMsg(ping->timestamp());
+  if (stamp_from_sonar_clock_) {
+    const double host_s = stamp.seconds();
+    const double mapped_s = ping_stamper_.stamp(host_s, oculus::pingStartTimeSeconds(ping));
+    stamp += rclcpp::Duration::from_seconds(mapped_s - host_s);  // small correction, keeps ns precision
+    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+        "sonar_clock stamping: host - sonar offset %.6f s (window minimum), %lu resets",
+        ping_stamper_.min_offset(), static_cast<unsigned long>(ping_stamper_.resets()));
+  }
+  stamp += rclcpp::Duration::from_seconds(time_offset_s_);
+
+  // 4. Publish.
   static oculus_interfaces::msg::Ping msg;
   msg.header.frame_id = frame_id_;
   oculus::toMsg(msg, ping);
+  msg.header.stamp = stamp;
   this->ping_publisher_->publish(msg);
 
   static oculus_interfaces::msg::OculusPing2 msg_oculus;
   msg_oculus.header.frame_id = frame_id_;
   oculus::toMsg(msg_oculus, ping);
+  msg_oculus.header.stamp = stamp;
   this->oculus_ping_publisher_->publish(msg_oculus);
 
   sensor_msgs::msg::Temperature temperature_ros_msg;
@@ -348,8 +423,8 @@ void OculusSonarNode::publishPing(const oculus::PingMessage::ConstPtr& ping) {
   this->pressure_publisher_->publish(pressure_ros_msg);
 }
 
-/// Called for dummy messages (what the sonar sends while in standby): wake it up when the user
-/// wants it running, somebody listens and nothing prevents it.
+// Called for dummy messages (what the sonar sends while in standby): wake it up when the user
+// wants it running, somebody listens and nothing prevents it.
 void OculusSonarNode::handleDummy() {
   if (is_running_ && get_subscription_count() > 0 && !is_overheating_ &&
       sonarParametersSnapshot().ping_rate != pingRateStandby) {
@@ -363,9 +438,9 @@ SonarParameters OculusSonarNode::sonarParametersSnapshot() const {
   return currentSonarParameters_;
 }
 
-/// Write a ROS parameter on behalf of the node itself, without going through the sonar
-/// validation (setConfigCallback returns immediately while the flag is set). The flag is
-/// thread_local: user requests handled on other threads are not affected.
+// Write a ROS parameter on behalf of the node itself, without going through the sonar
+// validation (setConfigCallback returns immediately while the flag is set). The flag is
+// thread_local: user requests handled on other threads are not affected.
 bool OculusSonarNode::setParameterBypassingValidation(const rclcpp::Parameter& param) {
   rcl_interfaces::msg::SetParametersResult result;
   syncing_from_driver_ = true;
@@ -384,7 +459,7 @@ bool OculusSonarNode::setParameterBypassingValidation(const rclcpp::Parameter& p
   return result.successful;
 }
 
-/// Timer callback: make the ROS parameters follow the real sonar state.
+// Timer callback: make the ROS parameters follow the real sonar state.
 void OculusSonarNode::syncRosParameters() {
   const SonarParameters sonar = sonarParametersSnapshot();
 
@@ -409,7 +484,7 @@ void OculusSonarNode::syncRosParameters() {
   }
 }
 
-/// Copy values from a list of ROS parameters into a SonarParameters struct.
+// Copy values from a list of ROS parameters into a SonarParameters struct.
 void OculusSonarNode::updateLocalParameters(SonarParameters& parameters, const std::vector<rclcpp::Parameter>& new_parameters) {
   for (const rclcpp::Parameter& new_param : new_parameters) {
     const std::string& name = new_param.get_name();
@@ -417,8 +492,12 @@ void OculusSonarNode::updateLocalParameters(SonarParameters& parameters, const s
       parameters.frequency_mode = static_cast<int>(new_param.as_int());
     } else if (name == params::PING_RATE.name) {
       parameters.ping_rate = static_cast<int>(new_param.as_int());
+    } else if (name == params::NETWORK_SPEED.name) {
+      parameters.network_speed = static_cast<int>(new_param.as_int());
     } else if (name == params::NBEAMS.name) {
       parameters.nbeams = static_cast<int>(new_param.as_int());
+    } else if (name == params::BIT_DEPTH.name) {
+      parameters.bit_depth = static_cast<int>(new_param.as_int());
     } else if (name == params::GAIN_ASSIT.name) {
       parameters.gain_assist = new_param.as_bool();
     } else if (name == params::RANGE.name) {
@@ -463,7 +542,7 @@ void OculusSonarNode::updateLocalParameters(SonarParameters& parameters, SonarDr
   // uint8_t gammaCorrection;       // 0 and 0xff = gamma correction = 1.0
   //                                // Set to 127 for gamma correction = 0.5
   // uint8_t flags;                 // bit 0: 0 = interpret range as percent, 1 = interpret range as meters
-  //                                // bit 1: 0 = 8 bit data, 1 = 16 bit data  // inverted ?
+  //                                // bit 1: 0 = 8 bit data, 1 = 16 bit data (bit_depth)
   //                                // bit 2: 0 = won't send gain, 1 = send gain
   //                                // bit 3: 0 = send full return message, 1 = send simple return message
   //                                // bit 4: gain assist ? TODO
@@ -479,8 +558,12 @@ void OculusSonarNode::updateLocalParameters(SonarParameters& parameters, SonarDr
 
   new_parameters.push_back(rclcpp::Parameter(params::FREQUENCY_MODE.name, feedback.masterMode));
   new_parameters.push_back(rclcpp::Parameter(params::PING_RATE.name, feedback.pingRate));
+  // The library's value (the request), not an echo from the sonar: see sendParamToSonar.
+  new_parameters.push_back(rclcpp::Parameter(params::NETWORK_SPEED.name, static_cast<int>(feedback.networkSpeed)));
   // The mask gives 0 or 0x40: convert to the 0/1 the parameter expects.
   new_parameters.push_back(rclcpp::Parameter(params::NBEAMS.name, (feedback.flags & flagByte::NBEAMS) ? 1 : 0));
+  new_parameters.push_back(rclcpp::Parameter(params::BIT_DEPTH.name,
+      (feedback.flags & flagByte::SIXTEEN_BIT_IMG) ? 16 : 8));
   new_parameters.push_back(rclcpp::Parameter(params::GAIN_ASSIT.name, static_cast<bool>(feedback.flags & flagByte::GAIN_ASSIST)));
 #ifdef _PINGV2_
   new_parameters.push_back(rclcpp::Parameter(params::RANGE.name, feedback.rangePercent));
@@ -497,7 +580,7 @@ void OculusSonarNode::updateLocalParameters(SonarParameters& parameters, SonarDr
   updateLocalParameters(parameters, new_parameters);
 }
 
-/**
+/*
  * Apply ONE parameter change to the sonar.
  * Builds newConfig = last confirmed config + the change, sends it, then compares the sonar's
  * answer with the request. Anything not honoured marks `result` as failed (by reference!).
@@ -512,6 +595,10 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
   } else if (name == params::PING_RATE.name) {
     RCLCPP_INFO_STREAM(this->get_logger(), "Updating ping_rate to " << param.as_int() << " (" + params::PING_RATE.desc + ").");
     newConfig.pingRate = param.as_int();
+  } else if (name == params::NETWORK_SPEED.name) {
+    const int v = static_cast<int>(param.as_int());
+    RCLCPP_INFO_STREAM(this->get_logger(), "Updating network_speed to " << v
+        << ((v == 0 || v == 255) ? " (link speed, no cap)." : " Mbit/s."));
   } else if (name == params::NBEAMS.name) {
     RCLCPP_INFO_STREAM(this->get_logger(), "Updating nbeams to " << param.as_int() << " (0: 256 beams, 1: 512 beams).");
     if (param.as_int() == 0) {
@@ -519,6 +606,9 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
     } else {
       newConfig.flags |= flagByte::NBEAMS;
     }
+  } else if (name == params::BIT_DEPTH.name) {
+    RCLCPP_INFO_STREAM(this->get_logger(), "Updating bit_depth to " << param.as_int()
+        << " bits per sample.");
   } else if (name == params::GAIN_ASSIT.name) {
     RCLCPP_INFO_STREAM(this->get_logger(), "Updating gain_assist to " << param.as_bool());
     if (param.as_bool()) {
@@ -561,12 +651,33 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
     newConfig.salinity = param.as_double();
   }
 
+  // network_speed goes with EVERY request, not only its own: the sonar does not echo it reliably,
+  // so currentConfig_ (built from the feedback) cannot be trusted to carry it.
+  newConfig.networkSpeed = static_cast<uint8_t>(name == params::NETWORK_SPEED.name
+      ? param.as_int() : currentRosParameters_.network_speed);
+
+  // The sample size (flags bit 1) also comes from the parameter with every request, so that the
+  // YAML value applies from the first request at startup, whatever the sonar used before.
+  const int64_t bit_depth = name == params::BIT_DEPTH.name ? param.as_int()
+                                                            : currentRosParameters_.bit_depth;
+  if (bit_depth == 8) {
+    newConfig.flags &= ~flagByte::SIXTEEN_BIT_IMG;
+  } else {
+    newConfig.flags |= flagByte::SIXTEEN_BIT_IMG;
+  }
+
   setMinimalFlags(newConfig.flags, newConfig.masterMode);
   RCLCPP_DEBUG_STREAM(this->get_logger(), "Requested config:\n" << newConfig);
 
-  // Blocking round trip to the sonar. No lock is held here: the io thread must stay free to
-  // receive the answer. ASSUMPTION: request_ping_config returns the sonar's confirmed config
-  // (check what the driver does on timeout: return the old config, or throw).
+  // Blocking round trip to the sonar (bounded to ~10 s in the driver). No lock is held here: the
+  // io thread must stay free to receive the answer. When the sonar never confirms, the driver
+  // returns the request with head.msgId == 0: reject the change instead of reporting success.
+  // config_request_pending_ stays set until this function returns, after the state update.
+  struct PendingGuard {
+    std::atomic<bool>& flag;
+    explicit PendingGuard(std::atomic<bool>& f) : flag(f) { flag = true; }
+    ~PendingGuard() { flag = false; }
+  } pending_guard(config_request_pending_);
   SonarDriver::PingConfig feedback = currentConfig_;
   try {
     feedback = this->sonar_driver_->request_ping_config(newConfig);
@@ -574,6 +685,12 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
     result.successful = false;
     result.reason.append(std::string("Request to the sonar failed: ") + e.what() + "\n");
     RCLCPP_ERROR_STREAM(this->get_logger(), "Request to the sonar failed: " << e.what());
+    return;
+  }
+  if (feedback.head.msgId == 0) {
+    result.successful = false;
+    result.reason.append("The sonar did not confirm the configuration (no matching feedback).\n");
+    RCLCPP_ERROR_STREAM(this->get_logger(), "The sonar did not confirm the change of " << name << ": rejected.");
     return;
   }
   last_config_answer_ns_ = steadyNowNs();
@@ -593,6 +710,8 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
       (feedback.flags & flagByte::GAIN_ASSIST) ? 1 : 0, params::GAIN_ASSIT.name);
   handleFeedbackForParam<int>(result, param, (newConfig.flags & flagByte::NBEAMS) ? 1 : 0,
       (feedback.flags & flagByte::NBEAMS) ? 1 : 0, params::NBEAMS.name);
+  handleFeedbackForParam<int>(result, param, (newConfig.flags & flagByte::SIXTEEN_BIT_IMG) ? 16 : 8,
+      (feedback.flags & flagByte::SIXTEEN_BIT_IMG) ? 16 : 8, params::BIT_DEPTH.name);
 #ifdef _PINGV2_
   handleFeedbackForParam<double>(result, param, newConfig.rangePercent, feedback.rangePercent, params::RANGE.name);
 #else
@@ -603,12 +722,29 @@ void OculusSonarNode::sendParamToSonar(const rclcpp::Parameter& param, rcl_inter
   handleFeedbackForParam<double>(result, param, newConfig.speedOfSound, feedback.speedOfSound, params::SOUND_SPEED.name);
   handleFeedbackForParam<double>(result, param, newConfig.salinity, feedback.salinity, params::SALINITY.name);
 
+  // network_speed cannot be checked against the sonar (no reliable echo). The library returns the
+  // requested value; anything else means an old liboculus_driver (fixed networkSpeed) is installed.
+  if (feedback.networkSpeed != newConfig.networkSpeed) {
+    const std::string msg = "network_speed: requested " + std::to_string(newConfig.networkSpeed) +
+        ", the driver library reports " + std::to_string(feedback.networkSpeed) +
+        ". The installed liboculus_driver ignores network_speed and sends a fixed value (10 Mbit/s "
+        "since 2026-12-11): rebuild and reinstall oculus_driver_lib, then rebuild oculus_ros2.";
+    if (name == params::NETWORK_SPEED.name) {
+      result.successful = false;
+      result.reason.append(msg + "\n");
+      RCLCPP_ERROR_STREAM(this->get_logger(), msg);
+    } else if (!old_driver_lib_warned_) {
+      RCLCPP_WARN_STREAM(this->get_logger(), msg);
+    }
+    old_driver_lib_warned_ = true;
+  }
+
   if (feedback.pingRate == pingRateStandby && is_running_) {
     is_running_ = false;  // The sonar is put in standby by the next ping callback
   }
 }
 
-/**
+/*
  * Parameter validation callback (executor thread). Parameters must be set one at a time.
  * Returns successful = false to make ROS refuse the change and keep the old value.
  */
@@ -714,6 +850,16 @@ rcl_interfaces::msg::SetParametersResult OculusSonarNode::setConfigCallback(cons
   return result;
 }
 
+/**
+ *  \brief Entry point: spin OculusSonarNode on a single-threaded executor.
+ *
+ *  Ctrl-C while the constructor still waits for the sonar is a normal stop (exit code 0, so the
+ *  launch does not report a crash); any other exception is logged as FATAL.
+ *
+ *  \param[in] argc Argument count (ROS arguments included).
+ *  \param[in] argv Argument vector.
+ *  \return 0 on a normal shutdown, 1 on a fatal error.
+ */
 int main(int argc, char* argv[]) {
   rclcpp::init(argc, argv);
   int return_code = 0;
@@ -721,8 +867,14 @@ int main(int argc, char* argv[]) {
     // Single-threaded executor on purpose: parameter callbacks and the sync timer never overlap.
     rclcpp::spin(std::make_shared<OculusSonarNode>());
   } catch (const std::exception& e) {
-    RCLCPP_FATAL(rclcpp::get_logger("oculus_sonar"), "Node terminated: %s", e.what());
-    return_code = 1;
+    if (!rclcpp::ok()) {
+      // Ctrl-C while the constructor was still waiting for the sonar: a normal stop, not a crash
+      // (exit 0, so the launch does not report "process has died").
+      RCLCPP_INFO(rclcpp::get_logger("oculus_sonar"), "Stopped before the sonar connected.");
+    } else {
+      RCLCPP_FATAL(rclcpp::get_logger("oculus_sonar"), "Node terminated: %s", e.what());
+      return_code = 1;
+    }
   }
   rclcpp::shutdown();
   return return_code;

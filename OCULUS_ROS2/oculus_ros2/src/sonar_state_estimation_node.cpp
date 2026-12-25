@@ -1,3 +1,14 @@
+/**
+ *  \file sonar_state_estimation_node.cpp
+ *  \brief Implementation of SonarStateEstimation, phy::seawater_density() and the
+ *         \c sonar_state_estimation_node executable.
+ *
+ *  \author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+ *          https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+ *
+ *  \copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+ */
+
 #include <oculus_ros2/sonar_state_estimation_node.hpp>
 
 
@@ -97,9 +108,11 @@ void SonarStateEstimation::oculusPingCallback_(const oculus_interfaces::msg::Ocu
 
 void SonarStateEstimation::updateWorldSonarTransform_(const oculus_interfaces::msg::OculusPoseEstimation & oculus_pose_msg)
 {
-    double roll  = oculus_pose_msg.roll; 
-    double pitch = oculus_pose_msg.pitch; 
-    double yaw   = oculus_pose_msg.yaw; 
+    // The sonar (and the message) gives degrees, setRPY takes radians
+    constexpr double DEG_TO_RAD = M_PI / 180.0;
+    double roll  = oculus_pose_msg.roll * DEG_TO_RAD; 
+    double pitch = oculus_pose_msg.pitch * DEG_TO_RAD; 
+    double yaw   = oculus_pose_msg.yaw * DEG_TO_RAD; 
     double depth = oculus_pose_msg.depth; 
 
     this->world_sonar_tf_.header = oculus_pose_msg.header; 
@@ -183,6 +196,12 @@ double phy::seawater_density(double S, double T, double P) {
     return rho;
 }
 
+/**
+ *  \brief Entry point: spin the node until shutdown.
+ *  \param[in] argc Argument count (ROS arguments included).
+ *  \param[in] argv Argument vector.
+ *  \return 0.
+ */
 int main(int argc, char * argv[])
 {
     rclcpp::init(argc, argv);

@@ -30,6 +30,22 @@
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+"""@file display_oculus_file.py
+@brief Offline viewer of a .oculus recording (Oculus ViewPoint file).
+
+    python3 display_oculus_file.py <file.oculus> [-r PAUSE_S]
+
+Reads the file ping by ping with oculus_python.files.OculusFileReader and shows every 20th ping
+in a matplotlib window: the raw ping data, and the data divided by the square root of the per-range
+gains. `-r`/`--rate` is the pause after each displayed ping [s] (default 0.01). Needs the
+oculus_python bindings of oculus_driver_lib.
+
+@author ENSTA Bretagne Robotics (original Oculus ROS 2 driver, https://github.com/godardma/oculus_ros2);
+        kept in the Barreleye payload by Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License, Copyright (c) 2022, ENSTA-Bretagne (full notice above).
+"""
+
 import numpy as np
 import matplotlib.pyplot as plt
 import argparse
@@ -39,6 +55,12 @@ from oculus_python.files import OculusFileReader
 
 
 def display_oculus_ping(msg, ax, args):
+    """@brief Draw one ping in the two image axes and pause.
+
+    @param msg Ping read from the file (oculus_python ping message).
+    @param ax Pair of matplotlib axes: raw data, gain-compensated data.
+    @param args Parsed command line (uses `rate`, the pause [s]).
+    """
     if msg is None:
         print("File seems to be empty. Aborting.")
     # plt.close('all')
@@ -100,6 +122,10 @@ def display_oculus_ping(msg, ax, args):
 
 
 def main():
+    """@brief Read the file given on the command line and display its pings.
+
+    Uses the module-level `args` parsed in the `__main__` block.
+    """
 
     print("Opening", args.filename)
     file = OculusFileReader(args.filename)
@@ -132,6 +158,8 @@ def main():
     print("")
 
 
+# Command line parsing (hidden from Doxygen, which reads keyword arguments here as variables).
+## @cond
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         prog="OculusFileReader",
@@ -214,3 +242,4 @@ if __name__ == "__main__":
     # ax[1].set_title('Ping data rescaled with gains')
 
     # plt.show()
+## @endcond

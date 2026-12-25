@@ -2,11 +2,9 @@
 
 Simple C++ driver library for the Blueprint Subsea Oculus sonar.
 
-If interested by the ROS1 or the ROS2 node, please clone one of these repository
-instead :
-
- - ROS1 : git clone https://github.com/pnarvor/oculus_ros.git
- - ROS2 : git clone https://github.com/pnarvor/oculus_ros2.git
+This copy is adapted to the M3000d and used by the ROS2 (Jazzy) packages in
+[OCULUS_ROS2](../OCULUS_ROS2). Installation for ROS2 and full documentation:
+https://oculus-m3000d-ros2-cpp-driver.readthedocs.io
 
 Note : this library was only tested on Ubuntu-based systems. Although it was
 made with cross-compatible tools (Boost library, CMake), don't expect this to
@@ -20,7 +18,7 @@ work out of the box with other systems.
 sudo apt-get install -y libboost-system-dev libboost-thread-dev
 ```
 
-### Compile the oculus_dirver library
+### Compile the oculus_driver library
 
 This library follows a standard CMake compilation procedure.
 
@@ -61,7 +59,7 @@ The oculus_driver library should always detect the IP of a plugged in Oculus
 sonar and will print it to stdout. If you do not have access to stdout, a tool
 such as wireshark will display the packets broadcasted by the sonar along with
 its IP address. The ROS node also publish the sonar configuration in the topic
-"/oculus_sonar/status", although it might not be in a user readable format
+"/sonar/status", although it might not be in a user readable format
 (encoded in a uint32_t, for now).
 
 You should make sure your own system configuration match the configuration of
@@ -81,16 +79,26 @@ to **not** power up the sonar before putting it underwater. It may send pings
 even if the ROS node is not launched (it should not break right away but will
 heat up very fast).
 
-If the ROS node is launched, it will stop the ping emission if there are no
-subscribers on the /oculus_sonar/ping topic.
-
-The ping parameters can be changed using the rqt_reconfigure graphical tool.
+The ROS node does not stop the pings when nobody subscribes, nor when it is
+closed. Put the sonar in standby first :
 ```
-rosrun rqt_reconfigure rqt_reconfigure
+ros2 param set /sonar/oculus_sonar run false
+```
+
+The ping parameters can be changed with `ros2 param set` or with the
+rqt_reconfigure graphical tool.
+```
+ros2 run rqt_reconfigure rqt_reconfigure
 ```
 The sonar might take a lot of time to acknowledge a parameter change (especially
 parameters related to sound velocity and salinity).
 
+
+## Tests
+
+Build them with `-DBUILD_TESTS=ON`; the programs are in `build/tests` and are run
+by hand. Most need a connected sonar, `filereader_test` and `helpers_test` need a
+`.oculus` file.
 
 ## Troubleshooting
 

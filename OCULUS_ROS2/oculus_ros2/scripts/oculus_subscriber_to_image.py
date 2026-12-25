@@ -29,6 +29,26 @@
 # CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+"""@file oculus_subscriber_to_image.py
+@brief ROS 2 node `oculus_subscriber_to_image`: decodes `sonar/ping` into a polar mono8 image.
+
+Subscribes to `sonar/ping` (oculus_interfaces/Ping), decodes the raw ping with the oculus_python
+bindings, divides it by the square root of the per-range gains, scales it to 8 bits and publishes
+it on `oculus_sonar/image` (rows = ranges, columns = beams).
+
+Parameter `freq` [Hz]: 0 publishes every ping; a positive value was meant to publish the latest
+image from a timer.
+
+@warning Legacy tool, not used by the payload. Its subscription uses the default reliable QoS
+         (depth 10), which does not match the driver's best-effort publisher; the `freq` parameter
+         is declared as a string, so it always reads 0; and the timer branch compares `msg_is_new`
+         instead of assigning it, so it would never publish.
+
+@author ENSTA Bretagne Robotics (original Oculus ROS 2 driver, https://github.com/godardma/oculus_ros2);
+        kept in the Barreleye payload by Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License, Copyright (c) 2022, ENSTA-Bretagne (full notice above).
+"""
 import oculus_python
 
 from rcl_interfaces.msg import ParameterDescriptor
@@ -45,12 +65,17 @@ import datetime
 
 
 class OculusDisplayer(Node):
+    """@brief Node that turns each Ping message into a polar mono8 image."""
+
     def __init__(self):
+        """@brief Create the subscription, the publisher, the `freq` parameter and the timer."""
         super().__init__("oculus_subscriber_to_image")
 
+        ## Subscription to `sonar/ping`.
         self.image_subscriber = self.create_subscription(
             Ping, "sonar/ping", self.callback, 10
         )
+        ## Publisher of `oculus_sonar/image`.
         self.image_publisher = self.create_publisher(Image, "oculus_sonar/image", 10)
 
         self.declare_parameter(
@@ -62,13 +87,20 @@ class OculusDisplayer(Node):
                 additional_constraints="freq>=0",
             ),
         )
+        ## Publication rate [Hz] (0: publish every ping).
         self.freq = self.get_parameter("freq").get_parameter_value().double_value
 
         if self.freq > 0:
+            ## Publication timer (only when `freq` > 0).
             self.timer = self.create_timer(1 / self.freq, self.timer_callback)
+            ## A new image waits for the timer.
             self.msg_is_new = False
 
     def callback(self, oculus_ros_msg):
+        """@brief Decode a ping and publish (or store) its image.
+
+        @param oculus_ros_msg oculus_interfaces/Ping message.
+        """
         timestamp = datetime.datetime.fromtimestamp(
             oculus_ros_msg.header.stamp.sec + oculus_ros_msg.header.stamp.nanosec * 1e-9
         )
@@ -133,16 +165,22 @@ class OculusDisplayer(Node):
         if self.freq <= 0:
             self.image_publisher.publish(image_msg)
         else:
+            ## Latest image, published by the timer.
             self.msg = image_msg
             self.msg_is_new == True
 
     def timer_callback(self):
+        """@brief Publish the latest image if it is new."""
         if self.msg_is_new:
             self.image_publisher.publish(self.msg)
             self.msg_is_new == False
 
 
 def main(args=None):
+    """@brief Entry point: spin the node until shutdown.
+
+    @param args ROS command line arguments (None: sys.argv).
+    """
     rclpy.init(args=args)
     displayer_node = OculusDisplayer()
 

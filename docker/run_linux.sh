@@ -1,68 +1,49 @@
 #!/bin/bash
+# Build (first time) and run the Oculus sonar driver container on Linux.
+#
+#   ./run_linux.sh                    open a shell in the container
+#   ./run_linux.sh COMMAND [ARGS...]  run a command, e.g. ros2 launch oculus_ros2 oculus_ros2.launch.py
+#   ./run_linux.sh --build [...]      rebuild the image first (after a change in the sources)
+#   ./run_linux.sh --stop             stop and remove the container
 
-# Script to run Oculus ROS2 Docker on Linux/Raspberry Pi OS
+set -euo pipefail
+die() { echo "ERROR: $*" >&2; exit 1; }
 
-set -e
-
-echo "===================================="
-echo "Oculus Sonar ROS2 Docker - Linux"
-echo "===================================="
-echo ""
-
-# Check if Docker is installed
-if ! command -v docker &> /dev/null; then
-    echo "ERROR: Docker is not installed!"
-    echo "Please install Docker and try again."
-    exit 1
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  sed -n '2,7s/^#[[:space:]]\{0,1\}//p' "$0"
+  exit 0
 fi
 
-# Check if Docker is running
-if ! docker info &> /dev/null; then
-    echo "ERROR: Docker daemon is not running!"
-    echo "Please start Docker and try again."
-    exit 1
+cd "$(dirname "$(readlink -f "$0")")"
+
+command -v docker > /dev/null || die "Docker is not installed: https://docs.docker.com/engine/install/"
+docker info > /dev/null 2>&1 || die "cannot reach the Docker daemon (not running, or your user is not in the 'docker' group)."
+docker compose version > /dev/null 2>&1 || die "the Docker Compose plugin is missing (package docker-compose-plugin)."
+
+files=(-f docker-compose.yaml)
+[ -e /dev/dri ] && files+=(-f docker-compose.gpu.yaml)
+compose() { docker compose "${files[@]}" "$@"; }
+
+case "${1:-}" in
+  --stop)    compose down; exit 0 ;;
+  --build)   shift; compose build ;;
+esac
+
+docker image inspect oculus_ros2:jazzy > /dev/null 2>&1 || compose build
+
+# Let the container (local user root) open windows, and undo it on exit
+if [ -n "${DISPLAY:-}" ] && command -v xhost > /dev/null; then
+  xhost +si:localuser:root > /dev/null && trap 'xhost -si:localuser:root > /dev/null' EXIT
+else
+  echo "No X display: RViz and rqt will not open, the other nodes work."
 fi
 
-# Allow X server connections
-echo "Configuring X11 permissions..."
-xhost +local:docker || true
+mkdir -p data   # otherwise Docker creates it, owned by root
+compose up -d
 
-# Set DISPLAY if not already set
-if [ -z "$DISPLAY" ]; then
-    export DISPLAY=:0
-fi
+[ $# -eq 0 ] && set -- bash
+tty=(); [ -t 0 ] && [ -t 1 ] || tty=(-T)
+# exec does not use the image entrypoint: call it, so that ROS is sourced
+compose exec "${tty[@]}" oculus_sonar /ros2_entrypoint.sh "$@"
 
-echo "Using DISPLAY=$DISPLAY"
-echo ""
-
-# Build the image if needed
-if ! docker images | grep -q "oculus_ros2"; then
-    echo "Building Docker image..."
-    docker compose build
-fi
-
-# Function to clean up on exit
-cleanup() {
-    echo ""
-    echo "Cleaning up..."
-    xhost -local:docker || true
-}
-
-trap cleanup EXIT
-
-# Run the container
-echo "Starting Docker container..."
-docker compose up -d
-
-# Attach to the container
-echo ""
-echo "Attaching to container... (Ctrl+D or 'exit' to detach)"
-echo ""
-docker exec -it oculus_sonar_driver bash
-
-# Optionally stop the container on exit
-read -p "Stop the container? (y/N): " -n 1 -r
-echo
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    docker compose down
-fi
+echo "The container is still running. Stop it with: $0 --stop"

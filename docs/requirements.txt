@@ -3,5 +3,4 @@ sphinx-rtd-theme
 myst-parser
 sphinx-design
 sphinx-copybutton
-readthedocs-sphinx-search
 docutils

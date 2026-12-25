@@ -1,3 +1,18 @@
+"""@file oculus_ros2_full.launch.py
+@brief Standalone sonar launch with the auxiliary nodes and 3D display.
+
+    ros2 launch oculus_ros2 oculus_ros2_full.launch.py
+
+Starts the driver, the viewer, `sonar_point_cloud` (cfg/sonar_point_cloud.yaml), identity static
+TFs map -> sonar and map -> world, robot_state_publisher with urdf/sonar.urdf.xacro and RViz
+(cfg/oculus.rviz). `sonar_state_estimation` is defined but not started (commented out).
+
+@author oculus_ros2 contributors: ENSTA Bretagne Robotics (original Oculus ROS 2 driver,
+        https://github.com/godardma/oculus_ros2) and Alessandro Puglisi (2026)
+
+@copyright BSD 3-Clause License (license of the oculus_ros2 package, see package.xml).
+"""
+
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -7,6 +22,10 @@ from launch.substitutions import Command
 
 
 def generate_launch_description():
+    """@brief Build the launch description.
+
+    @return Live sonar, viewer, point cloud, static TFs, robot model and RViz (LaunchDescription).
+    """
 
     sonar_config = os.path.join(
         get_package_share_directory("oculus_ros2"), "cfg", "oculus_sonar.yaml"

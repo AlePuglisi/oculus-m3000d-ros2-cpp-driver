@@ -16,6 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file CallbackQueue.h
+ *  \brief Thread-safe set of callbacks, with blocking single-shot callbacks.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #ifndef _DEF_OCULUS_DRIVER_CALLBACK_QUEUE_H_
 #define _DEF_OCULUS_DRIVER_CALLBACK_QUEUE_H_
 
@@ -29,6 +41,15 @@
 
 namespace oculus {
 
+/**
+ *  \class CallbackQueue
+ *  \brief Thread-safe set of callbacks called with the same arguments.
+ *
+ *  Regular callbacks stay until removed. Single-shot callbacks are called once, by the next
+ *  call(), and their caller blocks until then. The call order is not guaranteed.
+ *
+ *  \tparam ArgTypes Argument types of the callbacks.
+ */
 template <class ...ArgTypes>
 class CallbackQueue
 {
@@ -37,39 +58,66 @@ class CallbackQueue
 
     public:
 
+    /** \brief Exception for a single shot that was not called before its timeout. */
     struct TimeoutReached : public std::exception {
+        /** \brief Exception message. \return "Timeout reached before callback call.". */
         const char* what() const throw() {
             return "Timeout reached before callback call.";
         }
     };
 
-    using CallbackId    = unsigned int;
-    using CallbackT     = std::function<void(ArgTypes...)>;
-    using CallbackDict  = std::unordered_map<CallbackId, CallbackT>;
+    using CallbackId    = unsigned int;                                   ///< Callback id.
+    using CallbackT     = std::function<void(ArgTypes...)>;               ///< Callback type.
+    using CallbackDict  = std::unordered_map<CallbackId, CallbackT>;      ///< Callbacks by id.
 
     // deleted functions to prevent copy
-    CallbackQueue(const CallbackQueue&) = delete;
-    CallbackQueue& operator=(const CallbackQueue&) = delete;
+    CallbackQueue(const CallbackQueue&) = delete;             ///< Not copyable.
+    CallbackQueue& operator=(const CallbackQueue&) = delete;  ///< Not copyable.
 
     protected:
     
-    CallbackDict       callbacks_;
-    mutable std::mutex mutex_;
+    CallbackDict       callbacks_;  ///< Regular callbacks.
+    mutable std::mutex mutex_;      ///< Protects callbacks_.
 
-    CallbackDict            singleShots_;
-    std::mutex              sShotsMutex_;
-    std::condition_variable sShotsCv_;
-    bool                    sShotsCalled_;
+    CallbackDict            singleShots_;   ///< Pending single-shot callbacks.
+    std::mutex              sShotsMutex_;   ///< Protects the single-shot state.
+    std::condition_variable sShotsCv_;      ///< Wakes the threads waiting in add_single_shot().
+    bool                    sShotsCalled_;  ///< Set by call() once the single shots ran.
 
     public:
 
+    /** \brief Empty queue. */
     CallbackQueue() {}
 
+    /**
+     *  \brief Add a regular callback.
+     *  \param[in] callback Callback.
+     *  \return Its id (the smallest free id from the current size).
+     */
     CallbackId add_callback(const CallbackT& callback);
+    /**
+     *  \brief Remove a regular callback.
+     *  \param[in] index Id returned by add_callback().
+     *  \return True if it existed.
+     */
     bool remove_callback(CallbackId index);
     
+    /**
+     *  \brief Register a callback for the next call() and block until it runs.
+     *  \param[in] callback Callback.
+     *  \param[in] timeoutMillis Timeout [ms]; negative waits forever.
+     *  \return True if the callback ran before the timeout.
+     *  \note On timeout the callback is removed: it never runs after this function returned, so
+     *        it may capture variables of the caller's stack by reference.
+     */
     bool add_single_shot(const CallbackT& callback, int64_t timeoutMillis = 5000);
 
+    /**
+     *  \brief Call every regular callback, then the pending single shots, and wake their waiters.
+     *
+     *  The regular callbacks are copied first, so they can add or remove callbacks.
+     *  \param[in] args Arguments given to every callback.
+     */
     void call(ArgTypes... args);
 };
 
@@ -116,8 +164,13 @@ bool CallbackQueue<ArgTypes...>::add_single_shot(const CallbackT& callback,
     }
     else {
         // Waiting with a timeout (returns false if timeout reached).
-        return sShotsCv_.wait_for(lock, std::chrono::milliseconds(timeoutMillis),
-                                  [&]{return sShotsCalled_; });
+        if(!sShotsCv_.wait_for(lock, std::chrono::milliseconds(timeoutMillis),
+                               [&]{return sShotsCalled_; })) {
+            // The lock is held again here. Without this the callback would run on a later call(),
+            // after the caller's stack frame (often captured by reference) is gone.
+            singleShots_.erase(callbackId);
+            return false;
+        }
     }
     
     return sShotsCalled_;

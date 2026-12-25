@@ -5,111 +5,93 @@ Software structure of the low-level C++ sonar driver and the overlay ROS2 interf
 This page explains the high-level details, such as design choices and software relations. Refer to the
 comments in the source code for further details on implementation choices.
 
+```text
+sonar <--UDP/TCP--> oculus_sonar_node --ping--> sonar_viewer_node --+-- rtheta_image --> sonar_saver_node
+                           |                                        '-- fan_image -----> sonar_saver_node
+                           |                                                       '---> sonar_point_cloud_node
+                           '--oculus_ping--> sonar_state_estimation_node
+```
+
 ## Low-level driver (`oculus_driver`)
 
-C++ library to interface with the sonar hardware. It exposes classes to connect to, configure and read
-data from the sonar.
+[C++ library](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/oculus_driver_lib), without ROS, based on Boost.Asio:
 
-## ROS2 driver
+- `StatusListener` receives the UDP status broadcasts;
+- `SonarClient` uses the first status to open the TCP connection, reads the messages, and reconnects when the
+  connection breaks. A watchdog declares the connection lost after 5 s without status, and resets it after 10 s
+  without messages;
+- `SonarDriver` adds the configuration requests, standby and resume, and one list of callbacks per type of message;
+- `AsyncService` runs all of this, **callbacks included**, in a single thread;
+- `Recorder` and `FileReader` write and read the `.oculus` files of ViewPoint.
 
-ROS2 Jazzy (C++) packages to interface with the Oculus M3000d in a ROS2 infrastructure. They handle:
+A callback must be short and must never wait for another message: the thread that would receive it is the one running the
+callback.
 
-- sonar initial configuration and dynamic reconfiguration,
-- UDP connection,
-- sensor reading and raw reading processing,
-- polar-to-cartesian image conversion.
-
-Other features will be integrated according to research task requirements.
+The folder also contains optional [Python bindings](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/oculus_driver_lib/python) and test programs, built with
+`-DBUILD_TESTS=ON`. They are run by hand: most need a connected sonar, `filereader_test` and `helpers_test` need a
+`.oculus` file.
 
 ## `oculus_interfaces`
 
-[This package](./../OCULUS_ROS2/oculus_interfaces/)
-contains the custom ROS2 sonar message interfaces. It allows exchanging, over the ROS network,
-information equivalent to the one used by the proprietary software.
-
-These ROS2 messages wrap the official Oculus
-[SDK - OculusMessage.h](./../oculus_driver_lib/include/oculus_driver/OculusMessage.h)
-message data structures, converted by
-[`conversions.hpp`](./../OCULUS_ROS2/oculus_ros2/oculus_ros2/include/oculus_ros2/conversions.hpp).
+[Messages](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/OCULUS_ROS2/oculus_interfaces) equivalent to the vendor ones, described in
+[Sonar Data](sonar_data.md). The two services of the package are not used by any node.
 
 ## `oculus_ros2`
 
-[This package](./../OCULUS_ROS2/oculus_ros2/)
-handles the interface with the sonar hardware and the data processing.
+[Nodes, launch files and configuration](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/OCULUS_ROS2/oculus_ros2). The parameters of
+each node are in the [Configuration Reference](configuration.md).
 
 ### `conversions.hpp`
 
-These utilities implement the conversions from Oculus messages to ROS2 messages. When the
-`oculus_sonar_node` receives the sonar messages from the low-level driver instance, it relies on these
-methods to ROSify them and publish them on the ROS network.
+[Conversions](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/conversions.hpp) from the messages of
+the library to the ROS2 messages.
 
 ### `oculus_sonar_node`
 
-This node handles the interface with the sonar hardware through an instance of the low-level sonar
-driver class.
-([header](./../OCULUS_ROS2/oculus_ros2/include/oculus_ros2/oculus_sonar_node.hpp))
+([oculus_sonar_node.hpp](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/oculus_sonar_node.hpp))
 
-Its **main tasks** are:
+This node connects to the sonar, sends the configuration built from its parameters, publishes every ping, and puts the
+sonar in standby when it overheats.
 
-- connect to the sonar via UDP,
-- set the initial configuration of the sensor (frequency mode, range, gain, etc.),
-- ROSify sonar measurements and broadcast them to the network,
-- handle reconfiguration requests.
+**Two threads.** The ROS2 executor runs the parameter callbacks, the thread of the library runs the ping and status
+callbacks. While a parameter is being set, the executor waits for the library thread to receive the answer of the
+sonar. The library thread must therefore never wait for the executor, nor access ROS2 parameters: that would be a
+deadlock. It only writes atomics and a small state protected by a mutex, never held during a request.
 
-The sensor configuration is handled by this node's ROS parameters, initialized from a config file:
-[`oculus_sonar.yaml`](./../OCULUS_ROS2/oculus_ros2/cfg/oculus_sonar.yaml).
+**The sonar decides.** A parameter change follows this path:
 
-The node implements the parameter reconfiguration callback, sending **dynamic reconfiguration** requests
-to the sonar.
+1. `setConfigCallback` checks the value;
+2. `sendParamToSonar` sends the last confirmed configuration with that single change, and waits for a ping made with it;
+3. the answer is compared with the request, and the change is rejected if they differ;
+4. ten times per second, `syncRosParameters` copies to the ROS2 parameters what the sonar really uses.
 
-:::{note}
-This part is still under development and adjustment.
-:::
+The sonar does not report `ping_rate` and `network_speed` reliably. The library remembers the requested values, and
+sends them again after a reconnection.
+
+**Adding a parameter.** Declare it in the tables of `namespace params`, add it to `dynamic_parameters_names_` (its order is the
+order of the initial configuration), then handle it in `updateLocalParameters` and `sendParamToSonar`.
 
 ### `sonar_viewer_node`
 
-([sonar_viewer_node.hpp](./../OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_viewer_node.hpp))
+([sonar_viewer_node.hpp](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_viewer_node.hpp))
 
-This node processes the raw sonar data (as a bearings-bins matrix) to create a polar and a cartesian
-acoustic image.
-
-It allows physics-based pre-processing of the raw data. In the proprietary visualization software
-(Oculus ViewPoint), as in other sonars, some software logic is used to correct the image stream for a
-pleasant view: what you see is usually a processed version of the raw acoustic echo. Moreover, the gain
-is also adapted by the transducers during image formation, and each bin can be adjusted with a different
-gain value.
-
-The process of changing the gain applied to each bin (range) based on echo intensity and other factors
-is called **Adaptive Gain Control** (AGC). These range gains are included in the sonar readings.
-
-For these reasons, this node lets you decide whether to retrieve the original raw echo by "removing" the
-broadcast AGC gains. Afterwards, custom pre-processing can be applied to the retrieved raw data.
-The node also provides a **transmission loss correction**, which applies a time-propagation and water
-absorption loss gain to the acoustic data.
-
-These features are handled by ROS parameters (also allowing online reconfiguration):
-
-- set `remove_agc` to `true` to override the applied transducer range gains and retrieve the raw data;
-- set `apply_tvg` to `true` to apply the custom physical correction gain.
-
-:::{warning}
-Be careful how you combine the two pre-processing features. Applying the TVG without removing the AGC
-(`remove_agc = false`, `apply_tvg = true`) saturates the sensor readings, because the correction gain is
-applied twice (both AGC and transmission loss).
-:::
+Computes the polar and Cartesian images from the raw pings. The processing steps are explained in
+[From the echo to the images](sonar_data.md#from-the-echo-to-the-images). Nothing is computed for a topic without
+subscribers.
 
 ### `sonar_point_cloud_node`
 
-([sonar_point_cloud_node.hpp](./../OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_point_cloud_node.hpp))
+([sonar_point_cloud_node.hpp](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_point_cloud_node.hpp))
 
 This node publishes a point cloud computed from the cartesian sonar image. The points are selected as
 the ones with a pixel intensity (echo intensity) higher than a user-specified threshold. Due to the
 acoustic image formation model, this naive solution forms a point cloud in the sonar zero-elevation
-plane (where the sonar frustum is projected).
+plane (where the sonar frustum is projected). The scale of the image is checked against the range of the latest ping, because
+the viewer reduces its resolution at long range.
 
 ### `sonar_state_estimation_node`
 
-([sonar_state_estimation_node.hpp](./../OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_state_estimation_node.hpp))
+([sonar_state_estimation_node.hpp](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_state_estimation_node.hpp))
 
 This node exploits the proprioceptive sonar information (depth and orientation) coming from the depth
 sensor and the AHRS.
@@ -125,8 +107,7 @@ This node is a prototype and is currently not reliable (see
 
 ### `sonar_saver_node`
 
-([sonar_saver_node.hpp](./../OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_saver_node.hpp))
+([sonar_saver_node.hpp](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/blob/ros2-jazzy/OCULUS_ROS2/oculus_ros2/include/oculus_ros2/sonar_saver_node.hpp))
 
-This node should be run to save **all** the cartesian and polar acoustic images inside a specified
-output directory. It uses the ROS `cv_bridge` utilities to convert ROS images to the OpenCV format,
-ready to be saved in the desired image compression format.
+Saves **all** the images it receives as 16-bit PNG files. See
+[Convert a bag to images](quickstart_driver.md#convert-a-bag-to-images).

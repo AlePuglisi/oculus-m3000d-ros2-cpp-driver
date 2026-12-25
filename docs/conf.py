@@ -17,11 +17,11 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 
 html_theme = "sphinx_rtd_theme"
-html_static_path = []
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_theme_options = {
     "collapse_navigation": False,
     "navigation_depth": 3,
     "version_selector": False,
     "language_selector": False,
-    "display_version": False,  
 }

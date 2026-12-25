@@ -1,125 +1,62 @@
-# Dockerfile for Oculus M3000d Blueprint Sonar ROS2 Driver
-# Supports Ubuntu 24.04, ROS2 Jazzy, with GUI support for RViz
+# Oculus M3000d ROS 2 driver: Ubuntu 24.04 + ROS 2 Jazzy, with RViz and rqt.
+# Build context: the repository root (see docker-compose.yaml), or by hand from there:
+#   docker build -f docker/Dockerfile -t oculus_ros2:jazzy .
 
-# Base stage with ROS2 Jazzy
-FROM ros:jazzy AS base
+# --- deps: ROS 2 + every dependency declared in the package.xml files -------------------------
+# Shared by the build and runtime stages, so the runtime has all the libraries the nodes link to.
+FROM ros:jazzy AS deps
 
-# Set environment variables
-ENV DEBIAN_FRONTEND=noninteractive
-ENV ROS_DISTRO=jazzy
-ENV LANG=C.UTF-8
-ENV LC_ALL=C.UTF-8
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    cmake \
-    git \
-    wget \
-    python3-pip \
-    libboost-system-dev \
-    libboost-thread-dev \
-    libopencv-dev \
-    libeigen3-dev \
-    net-tools \
-    iputils-ping \
-    vim \
-    ros-jazzy-rviz2 \
-    ros-jazzy-rqt \
-    ros-jazzy-rqt-reconfigure \
-    mesa-utils \
-    x11-apps \
-    && rm -rf /var/lib/apt/lists/*
+# Only the manifests: editing the sources does not invalidate this (slow) layer
+COPY OCULUS_ROS2/oculus_interfaces/package.xml /tmp/deps/oculus_interfaces/package.xml
+COPY OCULUS_ROS2/oculus_ros2/package.xml       /tmp/deps/oculus_ros2/package.xml
 
-# Build stage for oculus_driver (C++ low-level driver)
-FROM base AS driver-builder
+# oculus_driver is compiled below, it has no rosdep key
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential cmake \
+      libboost-system-dev libboost-thread-dev \
+      ros-jazzy-rqt ros-jazzy-rqt-common-plugins ros-jazzy-rqt-reconfigure ros-jazzy-rqt-image-view \
+      iproute2 iputils-ping tcpdump mesa-utils \
+ && rosdep update \
+ && rosdep install --from-paths /tmp/deps --ignore-src -y --skip-keys oculus_driver \
+      -t buildtool -t build -t build_export -t exec \
+ && rm -rf /var/lib/apt/lists/* /tmp/deps
 
-WORKDIR /tmp/oculus_driver_build
+# --- builder: low-level library, then the ROS 2 workspace -------------------------------------
+FROM deps AS builder
 
-# Copy the local oculus_driver_lib from the project
-COPY ../oculus_driver_lib .
+COPY oculus_driver_lib /tmp/oculus_driver_lib
+RUN cmake -S /tmp/oculus_driver_lib -B /tmp/build_driver \
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+ && cmake --build /tmp/build_driver -j"$(nproc)" \
+ && cmake --install /tmp/build_driver \
+ && ldconfig
 
-# Build and install oculus_driver
-RUN mkdir -p build && cd build && \
-    cmake -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_INSTALL_PREFIX=/usr/local \
-          .. && \
-    make -j$(nproc) && \
-    make install
+WORKDIR /ros2_ws
+COPY OCULUS_ROS2 src/OCULUS_ROS2
+# One package at a time: limits the memory use on small computers (Raspberry Pi, Jetson)
+RUN . /opt/ros/jazzy/setup.sh \
+ && colcon build --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=Release
 
-# ROS2 workspace build stage
-FROM base AS ros2-builder
+# --- runtime ----------------------------------------------------------------------------------
+FROM deps AS runtime
 
-# Copy installed oculus_driver from previous stage
-COPY --from=driver-builder /usr/local/include/oculus_driver /usr/local/include/oculus_driver
-COPY --from=driver-builder /usr/local/lib/liboculus_driver.so* /usr/local/lib/
-COPY --from=driver-builder /usr/local/lib/cmake/oculus_driver /usr/local/lib/cmake/oculus_driver
-
-# Update library cache
+COPY --from=builder /usr/local/include/oculus_driver /usr/local/include/oculus_driver
+COPY --from=builder /usr/local/lib /usr/local/lib
+COPY --from=builder /ros2_ws/install /ros2_ws/install
 RUN ldconfig
 
-# Create ROS2 workspace
-WORKDIR /ros2_ws
+COPY docker/entrypoint.sh /ros2_entrypoint.sh
+# "docker exec ... bash" does not go through the entrypoint: source ROS in interactive shells too
+RUN chmod +x /ros2_entrypoint.sh \
+ && printf '%s\n' 'source /opt/ros/jazzy/setup.bash' 'source /ros2_ws/install/setup.bash' >> /etc/bash.bashrc \
+ && mkdir -p /data
 
-# Copy your ROS2 packages from the local project structure
-# The OCULUS_ROS2 directory contains both oculus_interfaces and oculus_ros2 packages
-COPY ../OCULUS_ROS2 src/oculus_ros2
+# Large fan images between the nodes of the container (see the header of the file)
+ENV FASTRTPS_DEFAULT_PROFILES_FILE=/ros2_ws/install/oculus_ros2/share/oculus_ros2/cfg/fastdds_large_images.xml
 
-# Install ROS2 dependencies
-RUN apt-get update && \
-    rosdep update && \
-    rosdep install --from-paths src --ignore-src -r -y && \
-    rm -rf /var/lib/apt/lists/*
-
-# Build ROS2 workspace
-RUN . /opt/ros/${ROS_DISTRO}/setup.sh && \
-    colcon build \
-    --cmake-args -DCMAKE_BUILD_TYPE=Release \
-    --symlink-install
-
-# Final runtime stage
-FROM base AS runtime
-
-# Install runtime dependencies only
-RUN apt-get update && apt-get install -y \
-    libboost-system1.83.0 \
-    libboost-thread1.83.0 \
-    libopencv-dev \
-    libeigen3-dev \
-    net-tools \
-    iputils-ping \
-    ros-${ROS_DISTRO}-rviz2 \
-    ros-${ROS_DISTRO}-rqt \
-    ros-${ROS_DISTRO}-rqt-reconfigure \
-    x11-apps \
-    mesa-utils \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy oculus_driver library
-COPY --from=driver-builder /usr/local/include/oculus_driver /usr/local/include/oculus_driver
-COPY --from=driver-builder /usr/local/lib/liboculus_driver.so* /usr/local/lib/
-COPY --from=driver-builder /usr/local/lib/cmake/oculus_driver /usr/local/lib/cmake/oculus_driver
-
-# Copy built ROS2 workspace
-COPY --from=ros2-builder /ros2_ws /ros2_ws
-
-# Update library cache
-RUN ldconfig
-
-# Set up entrypoint
-WORKDIR /ros2_ws
-
-# Create entrypoint script
-RUN echo '#!/bin/bash\n\
-set -e\n\
-\n\
-# Source ROS2\n\
-source /opt/ros/${ROS_DISTRO}/setup.bash\n\
-source /ros2_ws/install/setup.bash\n\
-\n\
-# Execute command\n\
-exec "$@"' > /ros2_entrypoint.sh && \
-    chmod +x /ros2_entrypoint.sh
-
+WORKDIR /data
 ENTRYPOINT ["/ros2_entrypoint.sh"]
 CMD ["bash"]

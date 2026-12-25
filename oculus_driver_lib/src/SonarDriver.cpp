@@ -16,7 +16,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file SonarDriver.cpp
+ *  \brief Implementation of oculus::SonarDriver.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #include <oculus_driver/SonarDriver.h>
+
+#include <chrono>
+#include <thread>
 
 namespace oculus {
 
@@ -35,9 +50,9 @@ bool SonarDriver::send_ping_config(PingConfig config)
     config.head.dstDeviceId = sonarId_;
     config.head.payloadSize = sizeof(PingConfig) - sizeof(OculusMessageHeader);
 
-    // Other non runtime-configurable parameters (TODO : make then launch parameters)
-    config.networkSpeed = 0xff;
-
+    // networkSpeed (max sonar output in Mbit/s, 0 or 0xff = link speed) is the caller's value:
+    // it used to be forced to 0x0a here, which made it impossible to configure (SON-05).
+    // default_ping_config() still starts at 0x0a until the caller sends its own value.
     boost::asio::streambuf buf;
     buf.sputn(reinterpret_cast<const char*>(&config), sizeof(config));
     
@@ -48,12 +63,17 @@ bool SonarDriver::send_ping_config(PingConfig config)
         return false;
     }
 
+    const std::lock_guard<std::mutex> lock(configMutex_);
     // BUG IN THE SONAR FIRMWARE : the sonar never sets the
     // config.pingRate field in the SimplePing message -> there is no
     // feedback saying if this parameter is effectively set by the sonar. The
     // line below allows to keep a trace of the requested ping rate but there
     // is no clean way to check.
     lastConfig_.pingRate = config.pingRate;
+    // Same for networkSpeed: the echo in the ping results is not usable (0 in the 2026-12-07
+    // bags while 0xff was requested). Keeping the requested value here lets standby(), resume()
+    // and on_connect() (reconnection) send it again instead of the echoed 0 (= no cap).
+    lastConfig_.networkSpeed = config.networkSpeed;
     
     // Also saving the last pingRate which is not standby to be able to resume
     // the sonar to the last ping rate in the resume() method.
@@ -65,6 +85,7 @@ bool SonarDriver::send_ping_config(PingConfig config)
 
 SonarDriver::PingConfig SonarDriver::last_ping_config() const
 {
+    const std::lock_guard<std::mutex> lock(configMutex_);
     return lastConfig_;
 }
 
@@ -78,7 +99,7 @@ SonarDriver::PingConfig SonarDriver::current_ping_config()
         // lastConfig_ is ALWAYS updated before the callbacks are called.
         // We only need to wait for the next message to get the current ping
         // configuration.
-        config = lastConfig_;
+        config = this->last_ping_config();
         config.head = message->header();
     };
     if(!this->on_next_message(configSetter)) {
@@ -93,38 +114,47 @@ SonarDriver::PingConfig SonarDriver::request_ping_config(PingConfig request)
     using Timeout = CallbackQueue<const Message::ConstPtr&>::TimeoutReached;
 
     // Waiting for a ping or a dummy message to have a feedback on the config changes.
-    PingConfig feedback;
-    int count = 0;
-    const int maxCount = 100; // TODO make a parameter out of this
-    do {
-        if(this->send_ping_config(request)) {
-            try {
-                feedback = this->current_ping_config();
-                if(check_config_feedback(request, feedback))
-                    break;
-            }
-            catch(const Timeout& e) {
-                std::cerr << "Timeout reached while requesting config" << std::endl;
-                continue;
+    // Bounded in attempts AND in total time: the caller (ROS parameter callback) blocks meanwhile.
+    // Every path counts as an attempt (a timeout used to `continue` without counting, which looped
+    // forever while the sonar was connected but silent).
+    const int  maxCount    = 30;   // pings already in flight may still carry the old config
+    const auto maxDuration = std::chrono::seconds(10);
+    const auto deadline    = std::chrono::steady_clock::now() + maxDuration;
+
+    PingConfig feedback = request;
+    bool confirmed = false;
+    for(int count = 0; count < maxCount && std::chrono::steady_clock::now() < deadline; count++) {
+        if(!this->send_ping_config(request)) {
+            // Not connected: do not spin, the connection may come back.
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            continue;
+        }
+        try {
+            feedback = this->current_ping_config();
+            if(check_config_feedback(request, feedback)) {
+                confirmed = true;
+                break;
             }
         }
-        count++;
-    } while(count < maxCount);
-    //std::cout << "Count is : " << count << std::endl << std::flush;
-
-    if(count >= maxCount) {
-        std::cerr << "Could not get a proper feedback from the sonar."
-                  << "Assuming the configuration is ok (fix this)" << std::endl;
-        feedback = request;
-        feedback.head.msgId = 0; // invalid, will be checkable.
+        catch(const Timeout& e) {
+            std::cerr << "oculus::SonarDriver : timeout while requesting config (attempt "
+                      << count + 1 << "/" << maxCount << ")" << std::endl;
+        }
     }
-    
+
+    if(!confirmed) {
+        std::cerr << "oculus::SonarDriver : the sonar did not confirm the requested configuration."
+                  << std::endl;
+        feedback = request;
+        feedback.head.msgId = 0; // invalid: the caller must check it and reject the change
+    }
+
     return feedback;
 }
 
 void SonarDriver::standby()
 {
-    auto request = lastConfig_;
+    auto request = this->last_ping_config();
 
     request.pingRate = pingRateStandby;
     
@@ -133,14 +163,17 @@ void SonarDriver::standby()
 
 void SonarDriver::resume()
 {
-    auto request = lastConfig_;
-
-    request.pingRate = lastPingRate_;
+    PingConfig request;
+    {
+        const std::lock_guard<std::mutex> lock(configMutex_);
+        request = lastConfig_;
+        request.pingRate = lastPingRate_;
+    }
     
     this->send_ping_config(request);
 }
 
-/**
+/*
  * Called when the driver first connection with the sonar.
  *
  * Will be called again if a new connection append.
@@ -149,21 +182,26 @@ void SonarDriver::on_connect()
 {
     // This makes the oculus fire right away.
     // On first connection lastConfig_ is equal to default_ping_config().
-    this->send_ping_config(lastConfig_);
+    this->send_ping_config(this->last_ping_config());
 }
 
-/**
+/*
  * Called when a new complete message is received (any type).
  */
 void SonarDriver::handle_message(const Message::ConstPtr& message)
 {
     const auto& header = message->header();
     const auto& data   = message->data();
-    OculusSimpleFireMessage newConfig = lastConfig_;
+    // Read-modify-write of lastConfig_ under the lock: otherwise a ping rate requested meanwhile by
+    // another thread (send_ping_config) could be overwritten with the previous one.
+    std::unique_lock<std::mutex> lock(configMutex_);
+    const OculusSimpleFireMessage previousConfig = lastConfig_;
+    OculusSimpleFireMessage newConfig = previousConfig;
     switch(header.msgId) {
         case messageSimplePingResult:
             newConfig = reinterpret_cast<const OculusSimplePingResult*>(data.data())->fireMessage;
-            newConfig.pingRate = lastConfig_.pingRate; // feedback is broken on pingRate
+            newConfig.pingRate = previousConfig.pingRate; // feedback is broken on pingRate
+            newConfig.networkSpeed = previousConfig.networkSpeed; // and on networkSpeed (see send_ping_config)
             // When masterMode = 2, the sonar force gainPercent between 40& and
             // 100%, BUT still needs resquested gainPercent to be between 0%
             // and 100%. (If you request a gainPercent=0 in masterMode=2, the
@@ -181,10 +219,12 @@ void SonarDriver::handle_message(const Message::ConstPtr& message)
             break;
     };
 
-    if(config_changed(lastConfig_, newConfig)) {
-        configCallbacks_.call(lastConfig_, newConfig);
-    }
     lastConfig_ = newConfig;
+    lock.unlock();   // the callbacks below may send a configuration
+
+    if(config_changed(previousConfig, newConfig)) {
+        configCallbacks_.call(previousConfig, newConfig);
+    }
 
     // Calling generic message callbacks first (in case we want to do something
     // before calling the specialized callbacks).
@@ -274,7 +314,7 @@ bool SonarDriver::on_next_dummy(const DummyCallback& callback)
     return dummyCallbacks_.add_single_shot(callback);
 }
 
-/**
+/*
  * This is a synchronization primitive allowing for waiting for the sonar to be
  * ready for example.
  */

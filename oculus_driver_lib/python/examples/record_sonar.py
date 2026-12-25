@@ -1,4 +1,22 @@
 #! /usr/bin/python3
+"""@file record_sonar.py
+@brief Example: connect to a sonar, set its range and record its messages to a .oculus file.
+
+    python3 record_sonar.py [-o output.oculus] [-r RANGE_M]
+
+On the first message, sends the current configuration with the requested range and starts the
+recorder; prints every message header until a key is pressed.
+
+@author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+        https://github.com/ENSTABretagneRobotics/oculus_driver); kept in the Barreleye payload by
+        Alessandro Puglisi (2026)
+
+@copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+           (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+"""
+
+# Script body hidden from Doxygen, which would list every module-level name as a variable.
+## @cond
 
 import time
 import argparse
@@ -46,6 +64,4 @@ input("Press a key to quit")
 
 sonar.stop()
 sonar.recorder_stop()
-
-
-
+## @endcond

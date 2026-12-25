@@ -3,7 +3,11 @@
 
       pixels_per_meter: 100.0
 
-      # dataset_name: "rosbag2_year_month_day-hour_miute_second"
+      # Images go to <output_path>/<dataset_name>/sonar/{polar,cartesian}/.
+      # WARNING: that sonar/ folder is deleted and recreated every time the node starts.
 
-      output_path: "/home/ale/sonar_ws/src/datasets/"
+      # Base directory. A leading "~" is the home directory of the user running the node.
+      output_path: "~/sonar_ws/src/datasets/"
 
+      # Set by oculus_ros2_bag_saver.launch.py to the name of the bag. Uncomment to set it by hand.
+      # dataset_name: "rosbag2_year_month_day-hour_minute_second"

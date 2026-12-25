@@ -7,7 +7,8 @@ uint32  ping_firing_date     # Ping firing date (sonar internal clock, microseco
                              # number of usec in 32bits gives ~ 1h.
 
 float64 range                # Maximum range value in this ping
-float64 gain_percent         # Percentage of gain (not documented)
+float64 gain_percent         # Gain applied by the sonar (%), echoed in the ping: the request
+                             # at 1.2 MHz, 40 + 0.6 x request at 3 MHz
 
 float64 frequency            # Ping acoustic frequency (Hz)
 float64 speed_of_sound_used  # Speed of sound used by the sonar for range calculations (m/s)

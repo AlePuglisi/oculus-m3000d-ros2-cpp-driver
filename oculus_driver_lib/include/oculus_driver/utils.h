@@ -16,6 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file oculus_driver/utils.h
+ *  \brief Protocol helpers: sonar address, header checks, default fire configuration, configuration comparison.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #ifndef _DEF_OCULUS_DRIVER_UTILS_H_
 #define _DEF_OCULUS_DRIVER_UTILS_H_
 
@@ -28,6 +40,12 @@
 
 namespace oculus {
 
+/**
+ *  \brief Sonar TCP address (port 52100) from its status message.
+ *  \tparam EndPointT Boost.Asio endpoint type.
+ *  \param[in] status Status message.
+ *  \return Endpoint of the sonar data port.
+ */
 template <typename EndPointT>
 inline EndPointT remote_from_status(const OculusStatusMsg& status)
 {
@@ -37,17 +55,35 @@ inline EndPointT remote_from_status(const OculusStatusMsg& status)
         ip_to_string(status.ipAddr)), 52100);
 }
 
+/**
+ *  \brief Check the fixed ID of a header.
+ *  \param[in] header Message header.
+ *  \return True if oculusId is 0x4f53 (OCULUS_CHECK_ID).
+ */
 inline bool header_valid(const OculusMessageHeader& header)
 {
     return header.oculusId == 0x4f53;
 }
 
+/**
+ *  \brief Check that a header is a valid ping result.
+ *  \param[in] header Message header.
+ *  \return True if valid and msgId is messageSimplePingResult.
+ */
 inline bool is_ping_message(const OculusMessageHeader& header)
 {
     return header_valid(header)
         && header.msgId == messageSimplePingResult;
 }
 
+/**
+ *  \brief Fire configuration sent on the first connection.
+ *
+ *  High frequency (master mode 2), 10 Hz max ping rate, 10 Mbit/s network speed, gamma 127,
+ *  2.54 m range, 50 % gain, range in meters + gains + simple ping (flags 0x0d), speed of sound
+ *  from salinity 0.
+ *  \return The default configuration, header filled.
+ */
 inline OculusSimpleFireMessage default_ping_config()
 {
     OculusSimpleFireMessage msg;
@@ -60,7 +96,9 @@ inline OculusSimpleFireMessage default_ping_config()
     msg.head.payloadSize = sizeof(OculusSimpleFireMessage) - sizeof(OculusMessageHeader);
 
     msg.masterMode      = 2;
-    msg.networkSpeed    = 0xff;
+    // Initial value only (sent on the first connection): callers set their own networkSpeed,
+    // e.g. the ROS parameter network_speed. 0x0a = 10 Mbit/s, 0x00 or 0xff = link speed.
+    msg.networkSpeed    = 0x0a;
     msg.gammaCorrection = 127;
     msg.pingRate        = pingRateNormal;
     //msg.pingRate        = pingRateHigh;
@@ -83,6 +121,16 @@ inline OculusSimpleFireMessage default_ping_config()
 }
 
 
+/**
+ *  \brief Check that the configuration reported by the sonar matches a request.
+ *
+ *  Standby expects a dummy message. Otherwise a ping result must match the master mode, gamma,
+ *  flags, range, gain (0.1 %) and the speed of sound, or the salinity when the speed of sound is
+ *  0 (0.1). pingRate and networkSpeed are not checked: the sonar does not echo them.
+ *  \param[in] requested Requested configuration.
+ *  \param[in] feedback Configuration reported by the sonar (with the message header).
+ *  \return True if the feedback confirms the request.
+ */
 inline bool check_config_feedback(const OculusSimpleFireMessage& requested,
                                   const OculusSimpleFireMessage& feedback)
 {
@@ -122,6 +170,12 @@ inline bool check_config_feedback(const OculusSimpleFireMessage& requested,
     return false;
 }
 
+/**
+ *  \brief Compare two configurations, with tolerances on the floating point fields.
+ *  \param[in] previous Previous configuration.
+ *  \param[in] next New configuration.
+ *  \return True if any field differs.
+ */
 inline bool config_changed(const OculusSimpleFireMessage& previous,
                            const OculusSimpleFireMessage& next)
 {

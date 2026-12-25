@@ -1,4 +1,14 @@
+#vscode configuration
 .vscode
 
+#cache 
+**__pycache__/
+
+# docs 
 /docs/assets/acoustics_bib
 /docs/_build/
+# docker (bags and images written by the container)
+/docker/data/
+
+# claude 
+CLAUDE.md

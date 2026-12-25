@@ -1,177 +1,160 @@
 # Quick Start: Using the Driver
 
-To start the Oculus M3000d driver, different launch files are available for basic functionality or
-more "advanced" features.
+Before starting, connect the sonar as described in [Sensor Set Up](quickstart_sensor.md).
 
-:::{important}
-You cannot start the ROS2 driver while Oculus ViewPoint is running.
-If you launch any of the ROS2 driver scripts while ViewPoint is running, it will not work.
+:::{warning}
+The sonar must be underwater whenever it is powered. It keeps its last configuration and may ping as soon as it
+is switched on, even if the driver is not running.
 :::
 
 :::{important}
-Make sure no firewall is active on your device. A firewall can cause connection problems both in
-ViewPoint and with the ROS2 driver. You can disable it from a terminal with:
-
-```bash
-sudo ufw disable
-```
+Close Oculus ViewPoint first: the sonar cannot serve ViewPoint and the driver at the same time.
 :::
 
-## 0) Define the initial configuration
+## 1) Start the driver
 
-If you run one of the launch files, you can set the initial node parameter configuration in a `.yaml`
-file. Navigate to the
-[`oculus_ros2/oculus_ros2/cfg`](./../OCULUS_ROS2/oculus_ros2/cfg/)
-directory, where you can find the configuration file used by each node.
+Choose the launch file that starts what you need:
 
-Setting up the driver and processing nodes in advance is not crucial, since dynamic parameter
-reconfiguration is handled by the nodes, as described below.
-
-## 1) Start the driver and optional sonar processing nodes
-
-### Sonar driver
-
-To run only the driver node (handling the ROS2 interface with the low-level sonar driver library):
-
-```bash
-ros2 run oculus_ros2 oculus_sonar_node
-```
-
-:::{dropdown} Exposed topics
-
-If the driver runs without any topic or namespace remapping (as in the command above), it exposes:
-
-- `/status`: high-level status information about the sensor state, device ID, IP and other information, remapped to other topics for easy access.
-- `/ping`: encodes the overall ping return in a readable way, including processed sound received, timestamp, etc.
-- `\oculus_ping`: encode the overall ping return, including the fire configuration and additional data. It is heavier than the ping..
-- `/temperature`: internal electronics temperature. Used to enter protection mode when the temperature is too high.
-- `/pressure`: pressure to which the sensor is subjected. Used to retrieve depth for sound speed computation.
-
-Additionally, the reconfigurable ROS2 node parameters are exposed to change the sonar configuration
-(frequency mode, gain, etc.). See [Reconfiguring the sonar](#2-reconfiguring-the-sonar-and-the-processing-nodes) below.
-:::
-
-### Sonar driver + image formation
+| Launch file | Driver | Viewer | Point cloud | RViz |
+|---|:-:|:-:|:-:|:-:|
+| `oculus_ros2_basic.launch.py` | x | x | | |
+| `oculus_ros2.launch.py` | x | x | | x |
+| `oculus_ros2_full.launch.py` | x | x | x | x, with the 3D model of the sonar |
+| `oculus_ros2_bag.launch.py` | x | x | x | x, [replaying a bag](#replay-a-bag) |
+| `oculus_ros2_bag_saver.launch.py` | | x | | [converts a bag to images](#convert-a-bag-to-images) |
 
 ```bash
 ros2 launch oculus_ros2 oculus_ros2_basic.launch.py
 ```
 
-This runs the `oculus_sonar_node` and the `sonar_viewer_node`.
+The nodes run in the `sonar` namespace, with the parameters of the YAML files (see
+[Configuration Reference](configuration.md)).
 
-### Sonar driver + image formation + point cloud + rviz2
-
-```bash
-ros2 launch oculus_ros2 oculus_ros2_full.launch.py
-```
-
-## 2) Reconfiguring the sonar and the processing nodes
-
-Most of the configuration of the sonar driver and the processing nodes (such as the viewer and the
-point cloud publisher) is handled by ROS2 node parameters. This allows reconfiguration during sensor
-usage, without restarting the process (using the parameter reconfiguration callback).
-
-You can reconfigure the parameters with the ROS2 CLI tools, but it is more comfortable to use the
-`rqt` Dynamic Reconfigure plugin. Start it with:
+To run the driver alone:
 
 ```bash
-rqt
+ros2 run oculus_ros2 oculus_sonar_node --ros-args -r __ns:=/sonar \
+    --params-file $(ros2 pkg prefix --share oculus_ros2)/cfg/oculus_sonar.yaml
 ```
 
-Then open `Plugins > Configuration > Dynamic Reconfigure`.
+Without these options the topics have no namespace (`/ping`) and the parameters take the defaults of the code.
 
-From there, select the `oculus_sonar` driver node to see all the reconfigurable sonar parameters
-(frequency mode, gain, range, etc.). In the same way, to change the polar-to-cartesian conversion
-resolution or other aspects of the viewer, select the `sonar_viewer` node. This holds for any node
-that exposes ROS2 parameters and implements the parameter callback.
+## 2) Topics
 
-The configuration `.yaml` files are extensively commented to explain what each parameter refers to,
-the accepted values, and how they map to the sonar behavior.
+| Topic | Type | Content |
+|---|---|---|
+| `/sonar/ping` | `oculus_interfaces/Ping` | Raw echo image, bearings and settings of each ping. **The topic to record** |
+| `/sonar/oculus_ping` | `oculus_interfaces/OculusPing2` | Metadata only (light): attitude, sonar clock, complete fire configuration |
+| `/sonar/status` | `oculus_interfaces/OculusStatus` | Device, network, firmware and temperatures, about 1 Hz |
+| `/sonar/temperature` | `sensor_msgs/Temperature` | External temperature [°C] |
+| `/sonar/pressure` | `sensor_msgs/FluidPressure` | External pressure, **in bar** (see [Known issues](problems.md#known-issues)) |
+| `/sonar/rtheta_image` | `sensor_msgs/Image` | Polar image, 16 bits: one row per range, one column per beam |
+| `/sonar/fan_image` | `sensor_msgs/Image` | Cartesian (fan) image, 16 bits |
+| `/sonar/compressed_rtheta_image` | `sensor_msgs/CompressedImage` | Polar image, PNG or JPEG |
+| `/sonar/compressed_fan_image` | `sensor_msgs/CompressedImage` | Fan image, 8-bit JPEG, for remote display |
+| `/sonar/sonar_point_cloud` | `sensor_msgs/PointCloud2` | Points above the intensity threshold |
 
-## Bonus: other useful commands and tools
+All of them use **best effort** QoS with depth 1, to sustain the ping rate. A subscriber with the default reliable QoS
+receives nothing. In Python:
 
-### Recording ROS2 bags
+```python
+from rclpy.qos import qos_profile_sensor_data
+self.create_subscription(Ping, "/sonar/ping", self.callback, qos_profile_sensor_data)
+```
 
-To record a specific subset of topics, run in another terminal:
+In RViz, set the *Reliability Policy* of the display to *Best Effort*.
+
+The viewer computes only the images that somebody subscribes to.
+
+## 3) Change the settings while running
 
 ```bash
-ros2 bag record /topic1 /topic2
+ros2 param set /sonar/oculus_sonar range 3.0
+ros2 param set /sonar/oculus_sonar frequency_mode 1
+ros2 param set /sonar/sonar_viewer pixels_per_meter 150.0
 ```
+
+Or graphically: start `rqt`, open `Plugins > Configuration > Dynamic Reconfigure` and select the node. Read the
+[rules when changing a parameter](configuration.md#rules-when-changing-a-parameter) of the driver.
+
+## 4) Stop and restart pinging
+
+```bash
+ros2 param set /sonar/oculus_sonar run false     # standby
+ros2 param set /sonar/oculus_sonar run true      # needs a subscriber on /sonar/ping
+```
+
+With `run: true` the sonar pings as soon as the driver is connected, even without subscribers. It does **not** stop when
+the subscribers leave, nor when the driver is closed: put it in standby before closing the driver.
+
+## 5) Record and process data
+
+### Record a bag
+
+```bash
+ros2 bag record /sonar/ping /sonar/oculus_ping /sonar/status
+```
+
+The images and the point cloud can be computed again from `/sonar/ping`, so there is no need to record them:
 
 :::{caution}
-If the full Oculus stack is running, including the point cloud and high-resolution cartesian images,
-bag files can be **extremely** heavy if all messages are stored.
+The fan images and the point clouds are far heavier than the pings. Recording every topic (`-a`) produces extremely
+large bags. It also makes the viewer compute all its images.
 :::
 
-The most important data published during sonar usage is stored in the `/ping` message. This
-topic stores all the acoustic echo recorded by the Oculus receiver, which can then be processed with
-the `sonar_viewer` node. If the `oculus_sonar_node` is running in the `sonar` namespace, you can
-store the ping messages with:
+Note the salinity and the `stamp_source` used: they cannot be corrected easily afterwards.
 
-```bash
-ros2 bag record /sonar/ping
-```
-
-Replaying this bag with the `sonar_viewer_node` running gives you access to all the visualization
-functionality of the driver library. The same applies to the other sonar nodes that process the raw
-ping data or the cartesian/polar images.
-
-A useful tutorial on working with ROS2 bags is available
-[here](https://roboticsbackend.com/ros2-bag-save-and-replay-topic-data/).
-
-### Converting ROS2 bags to images
-
-Once you have recorded a ROS2 bag, you may want to save the polar/cartesian sonar frames in a local
-directory as `.png` images. The `sonar_saver_node` has been implemented for exactly this.
-
-:::{note}
-The code is not yet optimized to be device-agnostic in handling absolute/relative paths, so you need to
-make a minor modification to configure the save path. Additionally, some subscriber and publisher topic
-names are hardcoded in the nodes used in the steps above, so take care to remap topic names and
-namespaces if needed.
-:::
-
-1. Open `sonar_saver.yaml` (in the `cfg` directory of the `oculus_ros2` package) and update the
-   `output_dir` and `bag_name` parameters with your desired absolute save directory. The polar and
-   cartesian images are saved in `output_dir/bag_name/`.
-2. Since you changed the configuration, rebuild the workspace and source it.
-3. Start the sonar saver node:
-
-   ```bash
-   ros2 run oculus_ros2 sonar_saver_node --ros-args --params-file </path/to/sonar_saver>.yaml
-   ```
-
-4. If the bag only stores the ping messages (raw sonar echo readings), start the viewer node for image
-   formation (polar and cartesian):
-
-   ```bash
-   ros2 run oculus_ros2 sonar_viewer_node
-   ```
-
-5. Play the bag file of interest:
-
-   ```bash
-   ros2 bag play <bag_name>
-   ```
-
-You can perform all the steps above with a single launch file, taking care to update the bag path,
-topic names and possible node namespaces:
-
-```bash
-ros2 launch oculus_ros2 oculus_ros2_bag_saver.launch.py bag_path:=<path/to/bag>
-```
-
-### Post-process and inspect ROS2 bag messages
-
-The `oculus_ros2_bag` launch file is a good template for any sonar data processing based on a recorded
-bag. It automatically plays the specified bag in loop mode and starts the viewer node for image
-processing, rviz2 for visualization, and some other utility nodes.
-
-:::{note}
-Some topics are remapped because of timestamp warnings. There is probably a better way to handle the
-different timestamps between the running nodes and the messages broadcast by the bag file.
-:::
+### Replay a bag
 
 ```bash
 ros2 launch oculus_ros2 oculus_ros2_bag.launch.py bag_path:=<absolute_path_to_bag>
+```
+
+This plays the bag in a loop with the viewer, the point cloud node and RViz. The new images and points are published on
+`/sonar/fan_image/now`, `/sonar/rtheta_image/now` and `/sonar/sonar_point_cloud/now`, so they do not mix with
+topics recorded in the bag. It is a good template for your own processing.
+
+This launch file also starts the driver, which waits for a sonar: disconnect the sonar while replaying, or its live pings mix
+with those of the bag. To replay with the viewer only:
+
+```bash
+ros2 run oculus_ros2 sonar_viewer_node --ros-args -r __ns:=/sonar      # terminal 1
+ros2 bag play <bag>                                                    # terminal 2
+```
+
+(convert-a-bag-to-images)=
+### Convert a bag to images
+
+```bash
+ros2 launch oculus_ros2 oculus_ros2_bag_saver.launch.py \
+    bag_path:=<absolute_path_to_bag> output_path:=<output_directory>
+```
+
+The bag must contain `/sonar/ping`. It is played once, and each ping gives two 16-bit PNG images named after its stamp,
+`<seconds>_<nanoseconds>.png`:
+
+```text
+<output_path>/<bag name>/sonar/
+├── polar/
+└── cartesian/
+```
+
+Without `output_path`, the images go to the directory set in `sonar_saver.yaml`. Stop the launch with Ctrl-C when the
+playback is finished.
+
+:::{warning}
+Converting the same bag again deletes its previous `sonar/` folder.
+:::
+
+:::{note}
+The nanoseconds are not padded with zeros: sort the images by numeric value, not by file name.
+:::
+
+### Convert a ViewPoint recording to a bag
+
+`.oculus` files recorded with Oculus ViewPoint can be converted with a script that needs the
+[Python bindings](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy/oculus_driver_lib/python) of the library:
+
+```bash
+ros2 run oculus_ros2 oculus_to_rosbag.py <file.oculus> <destination_dir> --topicname /sonar/ping
 ```

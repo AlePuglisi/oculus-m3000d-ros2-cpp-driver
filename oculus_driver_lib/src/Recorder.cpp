@@ -1,3 +1,15 @@
+/**
+ *  \file Recorder.cpp
+ *  \brief Implementation of oculus::Recorder and oculus::FileReader.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #include <oculus_driver/Recorder.h>
 #include <oculus_driver/print_utils.h>
 

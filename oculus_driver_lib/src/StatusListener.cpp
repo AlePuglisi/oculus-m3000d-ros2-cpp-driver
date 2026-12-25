@@ -16,7 +16,23 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *****************************************************************************/
 
+/**
+ *  \file StatusListener.cpp
+ *  \brief Implementation of oculus::StatusListener.
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, Copyright (C) 2020 ENSTA-Bretagne (full
+ *             notice above).
+ */
+
 #include <oculus_driver/StatusListener.h>
+
+#include <iostream>
+#include <stdexcept>
+#include <string>
 
 namespace oculus {
 
@@ -29,14 +45,22 @@ StatusListener::StatusListener(const IoServicePtr& service,
 {
     boost::system::error_code err;
     socket_.open(boost::asio::ip::udp::v4(), err);
-
-    //socket_.set_option(boost::asio::socket_base::broadcast(true));
     if(err)
-        throw std::runtime_error("oculus::StatusListener : Error opening socket");
+        throw std::runtime_error("oculus::StatusListener : error opening socket: " + err.message());
 
-    socket_.bind(remote_);
+    // Status messages are broadcast: with SO_REUSEADDR every listener bound to the port receives
+    // them, so a driver being restarted (respawn) can bind while the old process is exiting.
+    socket_.set_option(boost::asio::socket_base::reuse_address(true), err);
     if(err)
-        throw std::runtime_error("oculus::StatusListener : Socket remote error");
+        std::cerr << "oculus::StatusListener : SO_REUSEADDR failed: " << err.message() << std::endl;
+
+    socket_.bind(remote_, err);   // error_code overload: the throwing one bypassed the check below
+    if(err) {
+        // Thrown from the node constructor: main() logs it and exits, launch respawn retries.
+        throw std::runtime_error("oculus::StatusListener : cannot bind UDP port "
+            + std::to_string(remote_.port()) + ": " + err.message()
+            + " (is another program, e.g. ViewPoint, using it without SO_REUSEADDR?)");
+    }
 
     std::cout << "oculus::StatusListener : listening to remote : " << remote_ << std::endl;
     this->get_one_message();
@@ -70,7 +94,11 @@ void StatusListener::message_callback(const boost::system::error_code& err,
                                       std::size_t bytesReceived)
 {
     if(err) {
-        std::cerr << "oculus::StatusListener::read_callback : Status reception error.\n";
+        if(err == boost::asio::error::operation_aborted) {
+            return; // socket closed: shutting down, do not re-arm
+        }
+        std::cerr << "oculus::StatusListener::read_callback : status reception error: "
+                  << err.message() << "\n";
         this->get_one_message();
         return;
     }

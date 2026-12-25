@@ -1,3 +1,15 @@
+/**
+ *  \file oculus_message.cpp
+ *  \brief Python bindings of oculus::Message (\c OculusMessage) and oculus::PingMessage (\c PingMessage).
+ *
+ *  \author ENSTA Bretagne Robotics, Pierre Narvor (original oculus_driver library,
+ *          https://github.com/ENSTABretagneRobotics/oculus_driver); adapted for the M3000d and the
+ *          Barreleye payload by Alessandro Puglisi (2026)
+ *
+ *  \copyright GNU General Public License v3 or later, as the rest of the oculus_driver library
+ *             (Copyright (C) 2020 ENSTA-Bretagne); this file carries no notice of its own.
+ */
+
 #include <pybind11/pybind11.h>
 #include <pybind11/chrono.h>
 namespace py = pybind11;
@@ -12,6 +24,10 @@ namespace py = pybind11;
 
 #include "message_utils.h"
 
+/**
+ *  \brief Bind OculusMessage and PingMessage (data exposed as memoryviews without copy).
+ *  \param[in,out] m_ Module.
+ */
 void init_oculus_message(py::module& m_)
 {
     py::class_<oculus::Message, oculus::Message::Ptr>(m_, "OculusMessage")

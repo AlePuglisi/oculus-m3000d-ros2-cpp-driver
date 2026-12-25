@@ -1,0 +1,6 @@
+# Added by run_linux.sh when the host has /dev/dri: hardware rendering for RViz (Intel, AMD, Mesa).
+#   docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml up -d
+services:
+  oculus_sonar:
+    devices:
+      - /dev/dri:/dev/dri

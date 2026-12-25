@@ -1,6 +1,11 @@
 # Installation
 
-Tested on Ubuntu 24.04 + ROS2 Jazzy.
+Tested on Ubuntu 24.04 + ROS2 Jazzy. To avoid installing anything on the host, see [Docker](docker.md).
+
+The build has two independent stages:
+
+1. `oculus_driver_lib`, the low-level library: plain CMake, installed in `/usr/local`;
+2. the ROS2 packages `oculus_interfaces` and `oculus_ros2`: built with `colcon`, linked to the installed library.
 
 ## 0) Setting up the workspace
 
@@ -53,17 +58,6 @@ source /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash
 ```
 
 The second line enables completion of colcon commands with the Tab key.
-
-**1.5) Install additional packages.**
-To launch this project's packages you may need ROS2 packages that are not installed with
-`ros-jazzy-desktop`:
-
-- `xacro`
-- `image_transport`
-
-```bash
-sudo apt install ros-${ROS_DISTRO}-xacro ros-${ROS_DISTRO}-image-transport
-```
 :::
 
 ### 2. Create the ROS2 workspace
@@ -100,63 +94,74 @@ cd oculus-m3000d-ros2-cpp-driver
 sudo apt-get install -y libboost-system-dev libboost-thread-dev
 ```
 
-### 2. Set up the build
+### 2. Build and install
 
-This library follows a standard CMake compilation procedure.
-From the cloned repository, move to the library directory and create a build directory:
+From the repository root:
 
 ```bash
-cd oculus_driver_lib
-mkdir build && cd build
+cmake -S oculus_driver_lib -B oculus_driver_lib/build
+cmake --build oculus_driver_lib/build -j4
+sudo cmake --install oculus_driver_lib/build
 ```
 
-### 3. Build the `oculus_driver` library
+The build type is `Release` unless you set another one. The library goes to `/usr/local/lib` and its
+headers to `/usr/local/include/oculus_driver`.
 
-Generate the build system with CMake and compile:
+:::{dropdown} Install without root, in another folder
 
 ```bash
-cmake ..
-make -j4
+cmake -S oculus_driver_lib -B oculus_driver_lib/build -DCMAKE_INSTALL_PREFIX=$HOME/oculus_driver
+cmake --build oculus_driver_lib/build -j4
+cmake --install oculus_driver_lib/build
 ```
 
-:::{dropdown} With more explicit build commands
+`oculus_ros2` must then find the library, both when it is built and when it runs (its executables look in
+`/usr/local/lib` by default):
 
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/usr/local \
-      .. && \
-make -j$(nproc) && \
-make install
+export CMAKE_PREFIX_PATH=$HOME/oculus_driver:$CMAKE_PREFIX_PATH
+export LD_LIBRARY_PATH=$HOME/oculus_driver/lib:$LD_LIBRARY_PATH
 ```
 :::
 
-### 4. Install the driver
+## 2) Build the ROS2 packages
+
+Install the dependencies declared by the packages, then build, from the workspace root
+(e.g. `~/sonar_ws`):
 
 ```bash
-sudo make -j4 install
+sudo rosdep init      # only once per computer; an error saying it already exists is fine
+rosdep update
+rosdep install --from-paths src/oculus-m3000d-ros2-cpp-driver/OCULUS_ROS2 \
+    --ignore-src -r -y --skip-keys oculus_driver
+
+colcon build --packages-up-to oculus_ros2
+source install/setup.bash
 ```
 
-This installs the driver at the system level (in `/usr/local/lib`), not locally in the workspace.
-If you want the driver installed only inside the workspace, modify the
-[`oculus_driver_lib` CMakeLists.txt](./../oculus_driver_lib/CMakeLists.txt),
-or use the explicit build commands above with `-DCMAKE_INSTALL_PREFIX` pointing to a different install path.
+`oculus_driver` is skipped because it is the library installed in the previous step, unknown to `rosdep`.
 
-:::{note}
-If the `oculus_driver` library is installed elsewhere, the `oculus_ros2` `CMakeLists.txt` may also need
-changes to find the library.
+To check the installation without a sonar, list the arguments of a launch file:
+
+```bash
+ros2 launch oculus_ros2 oculus_ros2_bag_saver.launch.py --show-args
+```
+
+## 3) Update an existing installation
+
+After a `git pull` or a change in the code:
+
+| What changed | What to do |
+|---|---|
+| anything in `oculus_driver_lib` | build **and install** the library again, then rebuild `oculus_ros2` |
+| code in `OCULUS_ROS2` | `colcon build --packages-up-to oculus_ros2` |
+| a `.yaml` or launch file | the same `colcon build`, because these files are copied to `install/` |
+
+:::{warning}
+`colcon build` never rebuilds `oculus_driver_lib` (it contains a `COLCON_IGNORE`). Always rebuild
+`oculus_ros2` after installing a new library: an executable compiled with the old headers can crash with
+the new library. If colcon does not notice the change, add `--cmake-clean-first`.
 :::
-
-## 2) Build the `oculus_ros2` package
-
-If all the steps above compiled without errors, you have a ROS2 workspace ready to be built and the
-`oculus_driver` library properly installed.
-
-Building the ROS2 packages (`oculus_interfaces` + `oculus_ros2`) is the usual procedure. From the
-workspace root directory (e.g. `~/sonar_ws`), run:
-
-```bash
-colcon build
-```
 
 ## Integrating new features and understanding the driver
 
