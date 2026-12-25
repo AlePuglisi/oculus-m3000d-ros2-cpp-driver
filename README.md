@@ -1,118 +1,101 @@
-# Oculus M3000d Sonar ROS2 Driver Documentation
+# Oculus M3000d Sonar C++ Application (without ROS2)
 
 [![Docs](https://readthedocs.org/projects/oculus-m3000d-ros2-cpp-driver/badge/?version=latest)](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io)
 
-**Full documentation: [oculus-m3000d-ros2-cpp-driver.readthedocs.io](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io)**
+C++ application for the Blueprint Subsea Oculus M3000d Dual-Frequency Multibeam Sonar. It should work with any sonar of the series M.
 
-ROS2 (Jazzy) Driver for the Blueprint Subsea Oculus M3000d Dual-Frequency Multibeam Sonar. <br/>
-This driver should work with any sonar of the series M.
+It shows the sonar in real time, changes its settings and records, like the vendor application
+[Oculus ViewPoint V2](https://www.blueprintsubsea.com/oculus/support.php), but gives full access to the raw images: you can
+add your own computer vision or processing steps in C++. It is not a substitute of the vendor application.
 
-A C++ (Without ROS) Sonar interface is under development (not currently published).
-
-The purpose of this driver is to be able to retrieve raw sonar data with custom code during sensor deployment, either in a ROS2 perception-control stack, or in a custom C++ architecture for the robotic system.<br/>
-It is not a substitute of the vendor application [Oculus ViewPoint V2](https://www.blueprintsubsea.com/oculus/support.php).
+> [!NOTE]
+> This is the `cpp` branch. The ROS2 (Jazzy) driver is in the
+> [`ros2-jazzy`](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/ros2-jazzy) branch.
 
 <p>
-    <img width=1000 src=docs/assets/images/Oculus_Driver_Overview.png alt>
+    <img width=1000 src=docs/assets/images/cpp_gui.png alt="oculus_gui: sonar image and control panels">
 </p>
 <p>
-    <em>Fig1: ROS2 Communication architecture. The oculus_sonar node instantiate a driver client to  establish TCP/UDP communication with the hardware.
-    The sonar_viewer processes the received processed echo to cartesian (fan) and polar image, while the sonar_point_cloud node publish the planar point cloud by thresholding high intensity echoes. sonar_state_estimation is a prototype using the sensor AHRS and pressure sensor to estimate sensor pose, but currently it not reliable.</em>
+    <em>Fig1: oculus_gui connected to the simulated sonar (invented scene).</em>
 </p>
 
-###  Software "Development": Updating Existing Drivers
-
-This package is adapted and extended from the M1200d [ROS2 Driver](https://github.com/godardma/oculus_ros2/tree/main) by ENSTA Bretagne Robotics, and the underlying low level Driver [Sonar Interface](https://github.com/ENSTABretagneRobotics/oculus_driver).<br/>
-The mentioned M1200d software has been updated for the M3000d using the up-to-date [Blueprint subsea](https://www.blueprintsubsea.com/) proprietary [oculus_sdk](./reference_oculus_sdk/) (kindly shared by the technical support team).<br/>
-
-Some useful PDF documents to develop the sonar software, use the sensor and interpret the data are collected in the [docs/assets](docs/assets/) folder of this repo.
+- Qt interface, or an OpenCV window controlled from the keyboard with an optional small settings window
+- Measured ping rate, bandwidth and range; grid with the distances in metres
+- Save the image with its raw data, record a video, record and replay the raw pings
+- Processing steps on the raw polar image and on the fan image, with an example to modify
+- Reception, processing, recording and interface run in separate threads: a slow algorithm or window does not slow down the sonar
+- Simulated sonar, to try everything without hardware
 
 ## Quick start
 
 > [!WARNING]
 > Never power the sonar out of the water: it is cooled by the water, heats up very quickly and can break.
 
-Tested with Ubuntu 24.04, ROS2 Jazzy and CMake 3.28. On another system, use [Docker](#docker).
+Tested on Ubuntu 24.04 with the simulator, not yet with a real sonar. On another system, use [Docker](#docker).
 
-**1. Clone** in a ROS2 workspace:
-
-```bash
-mkdir -p ~/sonar_ws/src && cd ~/sonar_ws/src
-git clone https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver.git
-cd oculus-m3000d-ros2-cpp-driver
-```
-
-**2. Install the low-level library** (`colcon` does not build it: repeat this step when `oculus_driver_lib` changes):
+**1. Build**
 
 ```bash
-sudo apt install -y libboost-system-dev libboost-thread-dev
-cmake -S oculus_driver_lib -B oculus_driver_lib/build
-cmake --build oculus_driver_lib/build -j4
-sudo cmake --install oculus_driver_lib/build
+sudo apt install -y build-essential cmake libboost-system-dev libboost-thread-dev libopencv-dev qtbase5-dev
+
+git clone -b cpp https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver.git oculus_cpp
+cd oculus_cpp
+cmake -S . -B build
+cmake --build build -j4
 ```
 
-**3. Build the ROS2 packages:**
+**2. Try it without a sonar**: start the simulator, then a viewer in another terminal.
 
 ```bash
-cd ~/sonar_ws
-source /opt/ros/jazzy/setup.bash
-rosdep install --from-paths src/oculus-m3000d-ros2-cpp-driver/OCULUS_ROS2 --ignore-src -r -y --skip-keys oculus_driver
-colcon build --packages-up-to oculus_ros2
-source install/setup.bash
+./build/oculus_app/oculus_simulator
+./build/oculus_app/oculus_gui           # or oculus_cv_viewer
 ```
 
-**4. Connect the sonar** by Ethernet, with the computer on the [same subnet](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/quickstart_sensor.html), close Oculus
-ViewPoint, and start the driver, the viewer and RViz:
+**3. Use it with the sonar**: close the simulator, Oculus ViewPoint and the ROS2 driver, connect the sonar by Ethernet with the computer on the
+[same subnet](docs/quickstart_sensor.md), and start the viewer. The sonar is found automatically and starts pinging; add
+`--standby` to start it yourself. It goes to standby when the application closes.
 
-```bash
-ros2 launch oculus_ros2 oculus_ros2.launch.py
-```
-
-**5. Record** the raw data. The images can be computed again from it:
-
-```bash
-ros2 bag record /sonar/ping /sonar/oculus_ping
-```
-
-**6. Put the sonar in standby** before closing the driver, which does not stop the pings by itself:
-
-```bash
-ros2 param set /sonar/oculus_sonar run false
-```
+**4. Add your algorithm** in [CustomStep.cpp](oculus_app/src/processing/CustomStep.cpp), build again, and switch it on in the *Processing* tab.
 
 ## Docker
 
 On a Linux host, with the Docker Compose plugin:
 
 ```bash
-./docker/run_linux.sh                    # builds the image the first time, then opens a shell
-ros2 launch oculus_ros2 oculus_ros2.launch.py
+./docker/run_linux.sh                    # builds the image the first time, then opens oculus_gui
+./docker/run_linux.sh --help             # OpenCV viewer, simulator, shell
 ```
 
-See [docker/README.md](docker/README.md). The image has not yet been tested with a sonar.
+See [docker/README.md](docker/README.md).
 
 ## Documentation
 
 | Page | Content |
 |---|---|
-| [Installation](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/installation.html) | Detailed installation and updates |
-| [Docker](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/docker.html) | Container on Linux and Windows |
-| [Sensor Set Up](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/quickstart_sensor.html) | Wiring, network, firewall |
-| [Using the Driver](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/quickstart_driver.html) | Launch files, topics, bags, conversion to images |
-| [Configuration Reference](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/configuration.html) | Every parameter, ping rate and bandwidth |
-| [Sonar Data](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/sonar_data.html) | Messages, decoding a ping, image formation |
-| [M3000d in Depth](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/m3000d_in_depth.html) | Specifications and internal sensors |
-| [Software Structure](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/software_structure.html) | How the code works, how to extend it |
-| [Troubleshooting](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/problems.html) | Common problems and known issues |
+| [Installation](docs/cpp_installation.md) | Build, options, simulator, Docker |
+| [Usage](docs/cpp_usage.md) | Interface, keys, settings, recording, replay, configuration file |
+| [Processing the raw image](docs/cpp_processing.md) | Your own processing steps, threads, use in another program |
+| [Sensor set up](docs/quickstart_sensor.md) | Wiring, network, firewall |
+| [Sonar data](docs/sonar_data.md) | Content of a ping, image formation |
+| [M3000d in depth](docs/m3000d_in_depth.md) | Specifications and internal sensors |
 
-The sources of these pages are in [docs](docs/), the vendor PDFs in [docs/assets](docs/assets/).
+The pages are also on [Read the Docs](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io), with those of the ROS2 driver.
 
 ## Repository structure
 
 | Folder | Content |
 |---|---|
-| [oculus_driver_lib](oculus_driver_lib/) | Low-level C++ library, without ROS |
-| [OCULUS_ROS2](OCULUS_ROS2/) | ROS2 packages: `oculus_interfaces` (messages) and `oculus_ros2` (nodes) |
-| [docker](docker/) | Docker image and scripts |
-| [docs](docs/) | Documentation |
+| [oculus_app](oculus_app/) | The application: `include`, `src`, `config`, `tools` (simulator) and `tests` |
+| [oculus_driver_lib](oculus_driver_lib/) | Low-level C++ library, the same as in the ROS2 branch |
+| [docker](docker/) | Docker image and script |
+| [docs](docs/) | Documentation, vendor PDFs in [docs/assets](docs/assets/) |
 | [reference_oculus_sdk](reference_oculus_sdk/) | Vendor SDK, for reference only: not built |
+
+## Origin and license
+
+The low-level library is adapted from the [Oculus driver](https://github.com/ENSTABretagneRobotics/oculus_driver) of ENSTA Bretagne Robotics
+and updated for the M3000d with the up-to-date [Blueprint Subsea](https://www.blueprintsubsea.com/) proprietary
+[oculus_sdk](./reference_oculus_sdk/) (kindly shared by the technical support team).
+
+The files of `oculus_app` are under the [MIT license](LICENSE). The source files of `oculus_driver_lib` carry the GPLv3 notice of
+the original driver, so the compiled programs, which contain both, must be distributed under the terms of the GPLv3.

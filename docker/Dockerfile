@@ -1,62 +1,45 @@
-# Oculus M3000d ROS 2 driver: Ubuntu 24.04 + ROS 2 Jazzy, with RViz and rqt.
+# Oculus sonar C++ application (no ROS): Ubuntu 24.04 with its own OpenCV and Qt 5 packages.
 # Build context: the repository root (see docker-compose.yaml), or by hand from there:
-#   docker build -f docker/Dockerfile -t oculus_ros2:jazzy .
+#   docker build -f docker/Dockerfile -t oculus_app .
 
-# --- deps: ROS 2 + every dependency declared in the package.xml files -------------------------
-# Shared by the build and runtime stages, so the runtime has all the libraries the nodes link to.
-FROM ros:jazzy AS deps
+# --- builder -----------------------------------------------------------------------------------
+FROM ubuntu:24.04 AS builder
 
-ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
-
-# Only the manifests: editing the sources does not invalidate this (slow) layer
-COPY OCULUS_ROS2/oculus_interfaces/package.xml /tmp/deps/oculus_interfaces/package.xml
-COPY OCULUS_ROS2/oculus_ros2/package.xml       /tmp/deps/oculus_ros2/package.xml
-
-# oculus_driver is compiled below, it has no rosdep key
 RUN apt-get update \
- && apt-get install -y --no-install-recommends \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential cmake \
       libboost-system-dev libboost-thread-dev \
-      ros-jazzy-rqt ros-jazzy-rqt-common-plugins ros-jazzy-rqt-reconfigure ros-jazzy-rqt-image-view \
-      iproute2 iputils-ping tcpdump mesa-utils \
- && rosdep update \
- && rosdep install --from-paths /tmp/deps --ignore-src -y --skip-keys oculus_driver \
-      -t buildtool -t build -t build_export -t exec \
- && rm -rf /var/lib/apt/lists/* /tmp/deps
+      libopencv-dev qtbase5-dev \
+ && rm -rf /var/lib/apt/lists/*
 
-# --- builder: low-level library, then the ROS 2 workspace -------------------------------------
-FROM deps AS builder
+WORKDIR /src
+COPY CMakeLists.txt ./
+COPY oculus_driver_lib oculus_driver_lib
+COPY oculus_app oculus_app
+RUN cmake -S . -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/opt/oculus \
+ && cmake --build /tmp/build -j"$(nproc)" \
+ && cmake --install /tmp/build
 
-COPY oculus_driver_lib /tmp/oculus_driver_lib
-RUN cmake -S /tmp/oculus_driver_lib -B /tmp/build_driver \
-      -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
- && cmake --build /tmp/build_driver -j"$(nproc)" \
- && cmake --install /tmp/build_driver \
- && ldconfig
+# --- runtime -----------------------------------------------------------------------------------
+FROM ubuntu:24.04 AS runtime
 
-WORKDIR /ros2_ws
-COPY OCULUS_ROS2 src/OCULUS_ROS2
-# One package at a time: limits the memory use on small computers (Raspberry Pi, Jetson)
-RUN . /opt/ros/jazzy/setup.sh \
- && colcon build --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=Release
+# Only the libraries, not the development packages
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libopencv-core406t64 libopencv-imgproc406t64 libopencv-imgcodecs406t64 \
+      libopencv-videoio406t64 libopencv-highgui406t64 \
+      libqt5widgets5t64 \
+ && rm -rf /var/lib/apt/lists/*
 
-# --- runtime ----------------------------------------------------------------------------------
-FROM deps AS runtime
+COPY --from=builder /opt/oculus /opt/oculus
+ENV PATH=/opt/oculus/bin:$PATH
 
-COPY --from=builder /usr/local/include/oculus_driver /usr/local/include/oculus_driver
-COPY --from=builder /usr/local/lib /usr/local/lib
-COPY --from=builder /ros2_ws/install /ros2_ws/install
-RUN ldconfig
+# Stop here, and not when the program starts, if a library is missing
+RUN oculus_gui --help > /dev/null && oculus_cv_viewer --help > /dev/null && oculus_simulator --help > /dev/null
 
-COPY docker/entrypoint.sh /ros2_entrypoint.sh
-# "docker exec ... bash" does not go through the entrypoint: source ROS in interactive shells too
-RUN chmod +x /ros2_entrypoint.sh \
- && printf '%s\n' 'source /opt/ros/jazzy/setup.bash' 'source /ros2_ws/install/setup.bash' >> /etc/bash.bashrc \
- && mkdir -p /data
-
-# Large fan images between the nodes of the container (see the header of the file)
-ENV FASTRTPS_DEFAULT_PROFILES_FILE=/ros2_ws/install/oculus_ros2/share/oculus_ros2/cfg/fastdds_large_images.xml
-
+# Settings, pictures, videos and raw data go in the home folder, which is a folder of the host.
+# The container runs with the user of the host (see docker-compose.yaml): any user can write here.
+RUN mkdir -m 1777 /data
+ENV HOME=/data
 WORKDIR /data
-ENTRYPOINT ["/ros2_entrypoint.sh"]
-CMD ["bash"]
+CMD ["oculus_gui"]

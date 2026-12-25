@@ -3,8 +3,6 @@
 .git
 .vscode
 **/build
-**/install
-**/log
 **/__pycache__
 docs
 reference_oculus_sdk

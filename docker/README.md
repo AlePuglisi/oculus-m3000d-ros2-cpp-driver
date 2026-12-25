@@ -1,18 +1,14 @@
-# Oculus Sonar in Docker
+# Oculus C++ application in Docker
 
-Ubuntu 24.04, ROS2 Jazzy, the driver, RViz and rqt in one image. Live sonar on Linux hosts, bag replay also on Windows.
+Ubuntu 24.04 with the C++ programs, without ROS2. For Linux hosts with Docker Engine and the Compose plugin.
 
 ```bash
-./run_linux.sh                                                        # build if needed, open a shell
-./run_linux.sh ros2 launch oculus_ros2 oculus_ros2_basic.launch.py    # run one command
-./run_linux.sh --build                                                # rebuild after a change in the code
-./run_linux.sh --stop                                                 # stop and remove the container
+./run_linux.sh              # builds the image the first time, then opens the Qt interface
+./run_linux.sh viewer       # OpenCV window with a small control window
+./run_linux.sh simulator    # simulated sonar: leave it running and open the interface in another terminal
+./run_linux.sh --build      # rebuild after a change in the code
 ```
 
-- `docker/data` on the host is `/data` in the container: save bags and images there.
-- The YAML files of `OCULUS_ROS2/oculus_ros2/cfg` are mounted: edit them on the host and restart the launch.
-- Stopping the container does not stop the sonar. First run `ros2 param set /sonar/oculus_sonar run false`.
+`docker/data` on the host is `/data` in the container: settings, pictures, videos and raw recordings are there.
 
-The image has not yet been tested with a sonar. Network setup, Windows, manual commands and troubleshooting:
-[Docker page of the documentation](https://oculus-m3000d-ros2-cpp-driver.readthedocs.io/en/latest/docker.html)
-([source](../docs/docker.md)).
+Details and troubleshooting: [Docker section of the C++ installation page](../docs/cpp_installation.md#docker).

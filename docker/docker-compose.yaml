@@ -1,34 +1,30 @@
 # See README.md in this folder. Usual entry point: ./run_linux.sh
 services:
-  oculus_sonar:
+  oculus_app:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: oculus_ros2:jazzy
-    container_name: oculus_sonar_driver
+    image: oculus_app:latest
 
     # The sonar announces itself with UDP broadcasts (port 52102): they only reach the container on
     # the host network. No privileged mode is needed.
     network_mode: host
-    # Shared memory of the host, used by DDS (also with ROS 2 nodes running on the host) and by Qt
-    ipc: host
+
+    # Same user as on the host: it owns the saved files and is allowed to open windows
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
 
     environment:
       - DISPLAY=${DISPLAY:-:0}
+      # The container does not share the memory of the host, used by Qt to draw faster
       - QT_X11_NO_MITSHM=1
-      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
 
     volumes:
-      # X11 socket for RViz and rqt
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      # Configuration files of the host: edit them and restart the launch, no image rebuild
-      - ../OCULUS_ROS2/oculus_ros2/cfg:/ros2_ws/install/oculus_ros2/share/oculus_ros2/cfg:ro
-      # Bags and images, kept on the host
+      - /etc/localtime:/etc/localtime:ro
+      # Home folder of the container: settings, pictures, videos and raw data
       - ./data:/data
 
-    # An idle shell keeps the container alive for "docker compose exec"
-    stdin_open: true
-    tty: true
-    command: bash
+    # Forwards the stop signal to the program, which puts the sonar in standby before closing
+    init: true
     # Never restarted by itself: the sonar must not start pinging unattended, out of the water
     restart: "no"
