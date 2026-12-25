@@ -91,6 +91,11 @@ From the root of the `cpp` branch:
 ./docker/run_linux.sh --build         # rebuild after a change in the code, then open oculus_gui
 ```
 
+:::{note}
+The steps of the Dockerfile and the programs of the image have been tested, but not yet with Docker itself. Please report
+problems on GitHub.
+:::
+
 The [options of the programs](cpp_usage.md#options) go after the name, for example
 `./docker/run_linux.sh gui --replay /data/oculus_recordings/sonar_20260101_120000_000.oculus`.
 
