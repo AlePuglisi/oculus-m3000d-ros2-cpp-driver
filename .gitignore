@@ -1,6 +1,9 @@
 #vscode configuration
 .vscode
 
+# C++ build
+build/
+
 #cache 
 **__pycache__/
 
