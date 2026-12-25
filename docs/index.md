@@ -3,8 +3,10 @@
 ROS2 (Jazzy) driver for the Blueprint Subsea Oculus M3000d dual-frequency multibeam sonar.
 This driver should work with any sonar of the M series.
 
-A C++ (without ROS) sonar interface is under development (not currently published).
-The low-level library [`oculus_driver_lib`](software_structure.md#low-level-driver-oculus_driver) can already be used without ROS.
+A [C++ application](cpp_installation.md), which does not need ROS2, is available in the
+[`cpp` branch](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/cpp): real-time view, settings, recording and
+custom processing of the raw images. Both are built on the same low-level library,
+[`oculus_driver_lib`](software_structure.md#low-level-driver-oculus_driver).
 
 The purpose of this driver is to retrieve raw sonar data with custom code during sensor deployment,
 either in a ROS2 perception-control stack, or in a custom C++ architecture for the robotic system.
@@ -45,7 +47,7 @@ Developed, built and tested with:
 * ROS2 Jazzy
 * CMake 3.28.3
 
-On other systems, use the [Docker image](docker.md).
+On other systems, use the [Docker image](docker.md). The [C++ application](cpp_installation.md) has its own requirements and image.
 
 ## Where to start
 
@@ -59,8 +61,12 @@ On other systems, use the [Docker image](docker.md).
 | decode the messages | [Sonar Data](sonar_data.md) |
 | modify the code | [Software Structure](software_structure.md) |
 | solve a problem | [Troubleshooting and Known Issues](problems.md) |
+| **use the sonar without ROS2** | [C++ application](cpp_installation.md) |
+| apply my own algorithm to the raw images, in C++ | [Processing the Raw Image](cpp_processing.md) |
 
 ## Repository structure
+
+Branch `ros2-jazzy`:
 
 ```text
 oculus-m3000d-ros2-cpp-driver/
@@ -72,6 +78,8 @@ oculus-m3000d-ros2-cpp-driver/
 ├── docs/                    # Sources of this documentation, vendor PDFs in docs/assets
 └── reference_oculus_sdk/    # Vendor SDK, reference only: never built
 ```
+
+In the branch `cpp`, `oculus_app/` (the [C++ application](cpp_processing.md#source-code)) replaces `OCULUS_ROS2/`, and `docker/` contains its own image.
 
 ```{toctree}
 :maxdepth: 2
@@ -86,6 +94,15 @@ sonar_data
 m3000d_in_depth
 software_structure
 problems
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: C++ (without ROS2)
+
+cpp_installation
+cpp_usage
+cpp_processing
 ```
 
 ```{toctree}

@@ -7,7 +7,7 @@
 ROS2 (Jazzy) Driver for the Blueprint Subsea Oculus M3000d Dual-Frequency Multibeam Sonar. <br/>
 This driver should work with any sonar of the series M.
 
-A C++ (Without ROS) Sonar interface is under development (not currently published).
+A C++ application that does not need ROS2 is in the [`cpp`](https://github.com/AlePuglisi/oculus-m3000d-ros2-cpp-driver/tree/cpp) branch: real-time view, settings, recording and custom processing of the raw images.
 
 The purpose of this driver is to be able to retrieve raw sonar data with custom code during sensor deployment, either in a ROS2 perception-control stack, or in a custom C++ architecture for the robotic system.<br/>
 It is not a substitute of the vendor application [Oculus ViewPoint V2](https://www.blueprintsubsea.com/oculus/support.php).
